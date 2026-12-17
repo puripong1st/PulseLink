@@ -1,10 +1,14 @@
 name: Build & Release PulseLink
 
+# Trigger manually via Actions -> Run workflow (avoids automatic red-X failures
+# if GitHub Actions minutes/billing are disabled on the account).
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
 
 permissions:
   contents: write
