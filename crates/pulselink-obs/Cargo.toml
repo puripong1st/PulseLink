@@ -1,0 +1,12 @@
+[package]
+name = "pulselink-obs"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "pulselink_obs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pulselink-proto = { path = "../pulselink-proto" }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

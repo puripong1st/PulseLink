@@ -1,0 +1,426 @@
+//! PulseLink ultra-low-latency LAN audio wire protocol.
+//!
+//! - `PLK1`: 48 kHz 16-bit PCM (5.0 ms = 240 samples/frame) + optional XOR-2 FEC parity
+//! - `PLKH`: Outbound OBS -> Sender heartbeat + RTT timestamp echo (punches Public Wi-Fi Firewall)
+//! - `PLKP`: Sender -> OBS pong carrying echoed timestamp for millisecond RTT calculation
+//! - `PLKD`: LAN Auto-Discovery UDP broadcast beacon (port 48209)
+
+pub const MAGIC_AUDIO: [u8; 4] = *b"PLK1";
+pub const MAGIC_HELLO: [u8; 4] = *b"PLKH";
+pub const MAGIC_PONG: [u8; 4] = *b"PLKP";
+pub const MAGIC_DISCOVER: [u8; 4] = *b"PLKD";
+
+pub const HEADER_SIZE: usize = 16;
+pub const HELLO_SIZE: usize = 16;
+pub const SAMPLE_RATE: u32 = 48_000;
+pub const FRAME_SAMPLES: usize = 240; // 5.0 ms @ 48 kHz
+
+pub const BUS_GAME: u8 = 0;
+pub const BUS_CHAT: u8 = 1;
+pub const BUS_MIC: u8 = 2;
+
+pub const FLAG_PCM: u8 = 0;
+pub const FLAG_XOR_PARITY: u8 = 1;
+
+pub const DEFAULT_GAME_PORT: u16 = 48200;
+pub const DEFAULT_CHAT_PORT: u16 = 48201;
+pub const DEFAULT_MIC_PORT: u16 = 48202;
+pub const DEFAULT_DISCOVERY_PORT: u16 = 48209;
+pub const DEFAULT_WEB_PORT: u16 = 48280;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketHeader {
+    pub bus_id: u8,
+    pub channels: u8,
+    pub flags: u8,
+    pub sample_rate: u32,
+    pub seq: u32,
+}
+
+impl PacketHeader {
+    #[inline]
+    pub fn encode(&self, out: &mut [u8]) {
+        debug_assert!(out.len() >= HEADER_SIZE);
+        out[0..4].copy_from_slice(&MAGIC_AUDIO);
+        out[4] = self.bus_id;
+        out[5] = self.channels;
+        out[6] = self.flags;
+        out[7] = 0;
+        out[8..12].copy_from_slice(&self.sample_rate.to_le_bytes());
+        out[12..16].copy_from_slice(&self.seq.to_le_bytes());
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < HEADER_SIZE || buf[0..4] != MAGIC_AUDIO {
+            return None;
+        }
+        let channels = buf[5];
+        if channels != 1 && channels != 2 {
+            return None;
+        }
+        let sample_rate = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+        let seq = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        Some(Self {
+            bus_id: buf[4],
+            channels,
+            flags: buf[6],
+            sample_rate,
+            seq,
+        })
+    }
+}
+
+/// 16-byte OBS -> Sender heartbeat with sender-monotonic timestamp (us) for RTT calculation.
+#[inline]
+pub fn encode_hello(bus_id: u8, client_ts_us: u64) -> [u8; HELLO_SIZE] {
+    let mut out = [0u8; HELLO_SIZE];
+    out[0..4].copy_from_slice(&MAGIC_HELLO);
+    out[4] = bus_id;
+    out[8..16].copy_from_slice(&client_ts_us.to_le_bytes());
+    out
+}
+
+#[inline]
+pub fn decode_hello(buf: &[u8]) -> Option<(u8, u64)> {
+    if buf.len() < HELLO_SIZE || buf[0..4] != MAGIC_HELLO {
+        return None;
+    }
+    let ts = u64::from_le_bytes(buf[8..16].try_into().ok()?);
+    Some((buf[4], ts))
+}
+
+/// 16-byte Sender -> OBS pong echoing the OBS timestamp for RTT measurement.
+#[inline]
+pub fn encode_pong(bus_id: u8, echoed_ts_us: u64) -> [u8; HELLO_SIZE] {
+    let mut out = [0u8; HELLO_SIZE];
+    out[0..4].copy_from_slice(&MAGIC_PONG);
+    out[4] = bus_id;
+    out[8..16].copy_from_slice(&echoed_ts_us.to_le_bytes());
+    out
+}
+
+#[inline]
+pub fn decode_pong(buf: &[u8]) -> Option<(u8, u64)> {
+    if buf.len() < HELLO_SIZE || buf[0..4] != MAGIC_PONG {
+        return None;
+    }
+    let ts = u64::from_le_bytes(buf[8..16].try_into().ok()?);
+    Some((buf[4], ts))
+}
+
+/// LAN Auto-Discovery UDP beacon payload: `PLKD|<role>|<hostname>|<game_port>|<chat_port>|<mic_port>|<web_port>`
+pub fn encode_discovery_beacon(
+    role: &str,
+    hostname: &str,
+    game_port: u16,
+    chat_port: u16,
+    mic_port: u16,
+    web_port: u16,
+) -> Vec<u8> {
+    format!("PLKD|{role}|{hostname}|{game_port}|{chat_port}|{mic_port}|{web_port}").into_bytes()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryBeacon {
+    pub role: String,
+    pub hostname: String,
+    pub game_port: u16,
+    pub chat_port: u16,
+    pub mic_port: u16,
+    pub web_port: u16,
+}
+
+pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
+    if buf.len() < 8 || &buf[0..4] != MAGIC_DISCOVER {
+        return None;
+    }
+    let text = std::str::from_utf8(buf).ok()?;
+    let mut p = text.split('|');
+    if p.next()? != "PLKD" {
+        return None;
+    }
+    let role = p.next()?.to_string();
+    let hostname = p.next()?.to_string();
+    let game_port = p.next()?.parse().ok()?;
+    let chat_port = p.next()?.parse().ok()?;
+    let mic_port = p.next()?.parse().ok()?;
+    let web_port = p.next()?.parse().ok()?;
+    Some(DiscoveryBeacon {
+        role,
+        hostname,
+        game_port,
+        chat_port,
+        mic_port,
+        web_port,
+    })
+}
+
+pub fn encode_pcm_packet(
+    bus_id: u8,
+    channels: u8,
+    seq: u32,
+    samples_f32: &[f32],
+    out_buf: &mut Vec<u8>,
+) {
+    let payload_bytes = samples_f32.len() * 2;
+    out_buf.clear();
+    out_buf.resize(HEADER_SIZE + payload_bytes, 0);
+    PacketHeader {
+        bus_id,
+        channels,
+        flags: FLAG_PCM,
+        sample_rate: SAMPLE_RATE,
+        seq,
+    }
+    .encode(&mut out_buf[..HEADER_SIZE]);
+
+    let mut idx = HEADER_SIZE;
+    for &s in samples_f32 {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        let b = v.to_le_bytes();
+        out_buf[idx] = b[0];
+        out_buf[idx + 1] = b[1];
+        idx += 2;
+    }
+}
+
+pub fn encode_xor_parity(
+    bus_id: u8,
+    channels: u8,
+    odd_seq: u32,
+    payload_a: &[u8],
+    payload_b: &[u8],
+    out_buf: &mut Vec<u8>,
+) {
+    let len = payload_a.len().min(payload_b.len());
+    out_buf.clear();
+    out_buf.resize(HEADER_SIZE + len, 0);
+    PacketHeader {
+        bus_id,
+        channels,
+        flags: FLAG_XOR_PARITY,
+        sample_rate: SAMPLE_RATE,
+        seq: odd_seq,
+    }
+    .encode(&mut out_buf[..HEADER_SIZE]);
+    for i in 0..len {
+        out_buf[HEADER_SIZE + i] = payload_a[i] ^ payload_b[i];
+    }
+}
+
+/// Bounded zero-drift jitter buffer with XOR-2 packet loss recovery.
+pub struct JitterFecReceiver {
+    slots: [Slot; 64],
+    parities: [ParitySlot; 32],
+    next_play_seq: Option<u32>,
+    target_delay_frames: u32,
+    max_delay_frames: u32,
+    pub packets_received: u64,
+    pub packets_recovered: u64,
+    pub packets_lost: u64,
+}
+
+#[derive(Clone)]
+struct Slot {
+    seq: u32,
+    valid: bool,
+    channels: u8,
+    data: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct ParitySlot {
+    odd_seq: u32,
+    valid: bool,
+    channels: u8,
+    data: Vec<u8>,
+}
+
+impl JitterFecReceiver {
+    pub fn new(target_delay_ms: u32) -> Self {
+        let target_frames = (target_delay_ms.clamp(5, 60) + 2) / 5;
+        let max_frames = (target_frames + 4).max(8);
+        Self {
+            slots: std::array::from_fn(|_| Slot {
+                seq: 0,
+                valid: false,
+                channels: 2,
+                data: Vec::with_capacity(FRAME_SAMPLES * 4),
+            }),
+            parities: std::array::from_fn(|_| ParitySlot {
+                odd_seq: 0,
+                valid: false,
+                channels: 2,
+                data: Vec::with_capacity(FRAME_SAMPLES * 4),
+            }),
+            next_play_seq: None,
+            target_delay_frames: target_frames.max(1),
+            max_delay_frames: max_frames,
+            packets_received: 0,
+            packets_recovered: 0,
+            packets_lost: 0,
+        }
+    }
+
+    pub fn set_delay_ms(&mut self, target_delay_ms: u32) {
+        let target_frames = (target_delay_ms.clamp(5, 60) + 2) / 5;
+        self.target_delay_frames = target_frames.max(1);
+        self.max_delay_frames = (self.target_delay_frames + 4).max(8);
+    }
+
+    pub fn reset(&mut self) {
+        for s in &mut self.slots {
+            s.valid = false;
+        }
+        for p in &mut self.parities {
+            p.valid = false;
+        }
+        self.next_play_seq = None;
+    }
+
+    pub fn push_packet(&mut self, hdr: PacketHeader, payload: &[u8]) {
+        if payload.is_empty() || payload.len() > FRAME_SAMPLES * 4 {
+            return;
+        }
+        if hdr.flags == FLAG_PCM {
+            self.packets_received += 1;
+            let idx = (hdr.seq as usize) & 63;
+            let slot = &mut self.slots[idx];
+            slot.seq = hdr.seq;
+            slot.valid = true;
+            slot.channels = hdr.channels;
+            slot.data.clear();
+            slot.data.extend_from_slice(payload);
+
+            self.try_recover_pair(hdr.seq | 1);
+
+            match self.next_play_seq {
+                None => self.next_play_seq = Some(hdr.seq),
+                Some(play) => {
+                    let ahead = hdr.seq.wrapping_sub(play) as i32;
+                    if ahead < -40 || ahead > 60 {
+                        self.next_play_seq = Some(hdr.seq);
+                    } else if ahead > self.max_delay_frames as i32 {
+                        self.next_play_seq = Some(hdr.seq.wrapping_sub(self.target_delay_frames));
+                    }
+                }
+            }
+        } else if hdr.flags == FLAG_XOR_PARITY {
+            let odd_seq = hdr.seq;
+            let pidx = ((odd_seq >> 1) as usize) & 31;
+            let pslot = &mut self.parities[pidx];
+            pslot.odd_seq = odd_seq;
+            pslot.valid = true;
+            pslot.channels = hdr.channels;
+            pslot.data.clear();
+            pslot.data.extend_from_slice(payload);
+
+            self.try_recover_pair(odd_seq);
+        }
+    }
+
+    fn try_recover_pair(&mut self, odd_seq: u32) {
+        if odd_seq == 0 {
+            return;
+        }
+        let even_seq = odd_seq - 1;
+        let pidx = ((odd_seq >> 1) as usize) & 31;
+        if !self.parities[pidx].valid || self.parities[pidx].odd_seq != odd_seq {
+            return;
+        }
+        let eidx = (even_seq as usize) & 63;
+        let oidx = (odd_seq as usize) & 63;
+        let has_even = self.slots[eidx].valid && self.slots[eidx].seq == even_seq;
+        let has_odd = self.slots[oidx].valid && self.slots[oidx].seq == odd_seq;
+
+        if has_even && !has_odd {
+            let len = self.parities[pidx].data.len().min(self.slots[eidx].data.len());
+            let recovered: Vec<u8> = (0..len)
+                .map(|i| self.parities[pidx].data[i] ^ self.slots[eidx].data[i])
+                .collect();
+            let ch = self.parities[pidx].channels;
+            let dst = &mut self.slots[oidx];
+            dst.seq = odd_seq;
+            dst.valid = true;
+            dst.channels = ch;
+            dst.data = recovered;
+            self.packets_recovered += 1;
+        } else if !has_even && has_odd {
+            let len = self.parities[pidx].data.len().min(self.slots[oidx].data.len());
+            let recovered: Vec<u8> = (0..len)
+                .map(|i| self.parities[pidx].data[i] ^ self.slots[oidx].data[i])
+                .collect();
+            let ch = self.parities[pidx].channels;
+            let dst = &mut self.slots[eidx];
+            dst.seq = even_seq;
+            dst.valid = true;
+            dst.channels = ch;
+            dst.data = recovered;
+            self.packets_recovered += 1;
+        }
+    }
+
+    pub fn pop_frame(&mut self, latest_rx_seq: u32) -> Option<(u8, Vec<u8>)> {
+        let play = self.next_play_seq?;
+        let ahead = latest_rx_seq.wrapping_sub(play) as i32;
+        if ahead < self.target_delay_frames as i32 {
+            return None;
+        }
+        let idx = (play as usize) & 63;
+        self.next_play_seq = Some(play.wrapping_add(1));
+
+        if self.slots[idx].valid && self.slots[idx].seq == play {
+            self.slots[idx].valid = false;
+            Some((self.slots[idx].channels, self.slots[idx].data.clone()))
+        } else {
+            self.packets_lost += 1;
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pcm_roundtrip_and_xor_fec_recovery() {
+        let mut p0 = Vec::new();
+        let mut p1 = Vec::new();
+        let mut pf = Vec::new();
+        let s0 = vec![0.25f32; FRAME_SAMPLES * 2];
+        let s1 = vec![-0.5f32; FRAME_SAMPLES * 2];
+        encode_pcm_packet(BUS_GAME, 2, 10, &s0, &mut p0);
+        encode_pcm_packet(BUS_GAME, 2, 11, &s1, &mut p1);
+        encode_xor_parity(BUS_GAME, 2, 11, &p0[HEADER_SIZE..], &p1[HEADER_SIZE..], &mut pf);
+
+        let mut rx = JitterFecReceiver::new(10);
+        // Simulate packet 10 lost! Push only packet 11 + parity + packet 12 + packet 13
+        let h1 = PacketHeader::decode(&p1).unwrap();
+        let hf = PacketHeader::decode(&pf).unwrap();
+        rx.push_packet(h1, &p1[HEADER_SIZE..]);
+        rx.push_packet(hf, &pf[HEADER_SIZE..]);
+        assert_eq!(rx.packets_recovered, 1);
+
+        // Verify packet 10 was recovered accurately
+        let idx10 = 10usize & 63;
+        assert!(rx.slots[idx10].valid && rx.slots[idx10].seq == 10);
+        assert_eq!(rx.slots[idx10].data, p0[HEADER_SIZE..]);
+    }
+
+    #[test]
+    fn test_hello_pong_and_discovery() {
+        let h = encode_hello(BUS_MIC, 123_456_789);
+        assert_eq!(decode_hello(&h), Some((BUS_MIC, 123_456_789)));
+        let p = encode_pong(BUS_MIC, 123_456_789);
+        assert_eq!(decode_pong(&p), Some((BUS_MIC, 123_456_789)));
+
+        let b = encode_discovery_beacon("sender", "GAMING-PC", 48200, 48201, 48202, 48280);
+        let d = decode_discovery_beacon(&b).unwrap();
+        assert_eq!(d.role, "sender");
+        assert_eq!(d.hostname, "GAMING-PC");
+        assert_eq!(d.game_port, 48200);
+        assert_eq!(d.web_port, 48280);
+    }
+}

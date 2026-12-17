@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#090e1a"/>
+      <stop offset="100%" stop-color="#050811"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#1e293b" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#22c55e" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.26"/>
+      <stop offset="60%" stop-color="#22c55e" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="neon" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="18" y="18" width="476" height="476" rx="112" fill="url(#bg)" stroke="url(#rim)" stroke-width="8"/>
+  <circle cx="256" cy="256" r="205" fill="url(#glow)"/>
+  <rect x="46" y="46" width="420" height="420" rx="88" fill="none" stroke="#1e293b" stroke-width="2" opacity="0.75"/>
+  <!-- Dual-PC Link Nodes -->
+  <circle cx="110" cy="256" r="24" fill="#0d1420" stroke="#38bdf8" stroke-width="8" filter="url(#neon)"/>
+  <circle cx="402" cy="256" r="24" fill="#0d1420" stroke="#22c55e" stroke-width="8" filter="url(#neon)"/>
+  <!-- Zero-Lag Audio Pulse Waveform Connecting Both Nodes -->
+  <path d="M 134 256 L 172 256 L 198 168 L 236 352 L 276 136 L 314 334 L 340 256 L 378 256"
+        fill="none" stroke="url(#pulse)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" filter="url(#neon)"/>
+</svg>

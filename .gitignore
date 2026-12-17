@@ -1,0 +1,23 @@
+# Rust build output
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local prebuilt release bundles (published on GitHub Releases instead of git history)
+/dist/
+/release-assets/
+
+# Personal runtime config (stores local LAN IP & personal app routes)
+PulseLink.json
+*.bak
+*.log
+
+# Local agent UX/UI skill packs (kept locally for development only)
+.agents/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

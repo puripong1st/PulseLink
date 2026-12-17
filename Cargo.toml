@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pulselink-proto",
+    "crates/pulselink-dsp",
+    "crates/pulselink-studio",
+    "crates/pulselink-obs",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

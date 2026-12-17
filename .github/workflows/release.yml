@@ -1,0 +1,72 @@
+name: Build & Release PulseLink
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Prepare distribution files
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { 'v1.0.0' }
+          New-Item -ItemType Directory -Force -Path dist, bundle/docs | Out-Null
+          Copy-Item target/release/PulseLinkStudio.exe dist/PulseLinkStudio.exe
+          Copy-Item target/release/pulselink_obs.dll dist/pulselink-obs.dll
+          Copy-Item dist/PulseLinkStudio.exe, dist/pulselink-obs.dll, Install-OBS-Plugin.bat, Allow-Firewall-OBS-PC.bat, Allow-Firewall-Gaming-PC.bat, README.md, LICENSE bundle/
+          Copy-Item docs/GUIDE-TH.md, docs/GUIDE-EN.md bundle/docs/
+          Compress-Archive -Path bundle/* -DestinationPath "dist/PulseLink-$tag-Windows-x64.zip" -Force
+
+      - name: Build Inno Setup Installer (PulseLink-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc installer/PulseLink.iss
+          $setup = Get-ChildItem dist/PulseLink-Setup-*.exe | Select-Object -First 1
+          if ($setup) {
+            Copy-Item $setup.FullName dist/PulseLink-Setup.exe -Force
+          }
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist | Where-Object { $_.Extension -in '.exe','.dll','.zip' } | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($f.Name)"
+          }
+          $lines | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Publish GitHub Release Assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/PulseLink-Setup.exe
+            dist/PulseLink-*-Windows-x64.zip
+            dist/PulseLinkStudio.exe
+            dist/pulselink-obs.dll
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
