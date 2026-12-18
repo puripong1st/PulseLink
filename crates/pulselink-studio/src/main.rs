@@ -37,6 +37,8 @@ const ID_MUTE_GAME: usize = 1003;
 const ID_MUTE_CHAT: usize = 1004;
 const ID_MUTE_MIC: usize = 1005;
 const ID_MUTE_CAM: usize = 1006;
+const ID_MUTE_MUSIC: usize = 1007;
+const ID_MUTE_RETURN: usize = 1008;
 const ID_PROF_BASE: usize = 1100;
 const ID_PROF_MAX: usize = 1199;
 const ID_CHECK_UPD: usize = 1220;
@@ -100,13 +102,15 @@ fn launch_studio_window(port: u16) {
 
 unsafe fn show_tray_menu(hwnd: HWND) {
     let Some(st) = STATE.get() else { return };
-    let (lang, game_m, chat_m, mic_m, cam_m, active_prof, profiles) = {
+    let (lang, game_m, chat_m, music_m, mic_m, ret_m, cam_m, active_prof, profiles) = {
         let c = st.config.lock().unwrap();
         (
             c.lang.clone(),
             c.game_muted,
             c.chat_muted,
+            c.music_muted,
             c.mic_muted,
+            c.return_muted,
             c.camera.privacy_muted,
             c.active_profile.clone(),
             c.profiles
@@ -150,6 +154,16 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     );
     add(ID_MUTE_GAME, if th { "ปิดเสียง Game Bus" } else { "Mute Game Bus" }, game_m);
     add(ID_MUTE_CHAT, if th { "ปิดเสียง Chat Bus" } else { "Mute Chat Bus" }, chat_m);
+    add(
+        ID_MUTE_MUSIC,
+        if th { "ปิดเสียง Music / VOD Bus" } else { "Mute Music / VOD Bus" },
+        music_m,
+    );
+    add(
+        ID_MUTE_RETURN,
+        if th { "ปิดเสียงแจ้งเตือนจาก OBS (Return)" } else { "Mute OBS Alerts Return" },
+        ret_m,
+    );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     for (idx, (id, name_th, name_en)) in profiles.iter().take(32).enumerate() {
         let label = if th {
@@ -215,6 +229,18 @@ unsafe extern "system" fn tray_wnd_proc(
                     ID_MUTE_CHAT => {
                         let mut c = st.config.lock().unwrap();
                         c.chat_muted = !c.chat_muted;
+                        c.save();
+                        st.bump_config_version();
+                    }
+                    ID_MUTE_MUSIC => {
+                        let mut c = st.config.lock().unwrap();
+                        c.music_muted = !c.music_muted;
+                        c.save();
+                        st.bump_config_version();
+                    }
+                    ID_MUTE_RETURN => {
+                        let mut c = st.config.lock().unwrap();
+                        c.return_muted = !c.return_muted;
                         c.save();
                         st.bump_config_version();
                     }

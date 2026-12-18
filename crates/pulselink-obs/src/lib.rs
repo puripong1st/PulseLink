@@ -18,23 +18,27 @@ mod tools_panel;
 mod updater;
 
 use pulselink_proto::{
-    decode_discovery_beacon, decode_pong, encode_discovery_beacon, encode_hello, CamFrameHeader,
-    JitterFecReceiver, PacketHeader, BUS_CHAT, BUS_GAME, BUS_MIC, CAM_HEADER_SIZE,
-    DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
-    DEFAULT_WEB_PORT, FLAG_PCM, HEADER_SIZE, SAMPLE_RATE,
+    decode_discovery_beacon, decode_pong, encode_discovery_beacon_v2, encode_dtx_keepalive,
+    encode_hello_with_flags, encode_pcm_packet, encode_xor_parity, CamFrameHeader,
+    JitterFecReceiver, PacketHeader, BUS_CHAT, BUS_GAME, BUS_MIC, BUS_MUSIC, BUS_RETURN,
+    CAM_HEADER_SIZE, DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT,
+    DEFAULT_MIC_PORT, DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, FLAG_PCM,
+    HEADER_SIZE, HELLO_FLAG_WIFI, MAX_FRAME_SAMPLES, SAMPLE_RATE,
 };
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{Cursor, Read, Write};
 use std::mem::size_of;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use telemetry::{
-    record_discovered_sender, register_audio_source, register_cam_source, unregister_audio_source,
-    unregister_cam_source, uptime_ms, AudioSourceMetrics, CamSourceMetrics,
+    detect_obs_link_type, is_obs_on_wifi, list_audio_source_ptrs, record_discovered_sender,
+    register_audio_source, register_cam_source, register_return_filter, unregister_audio_source,
+    unregister_cam_source, unregister_return_filter, uptime_ms, AudioSourceMetrics,
+    CamSourceMetrics, ReturnFilterMetrics, SceneHealthSnapshot,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -42,10 +46,13 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 const OBS_SOURCE_TYPE_INPUT: u32 = 0;
+const OBS_SOURCE_TYPE_FILTER: u32 = 1;
 const OBS_SOURCE_VIDEO: u32 = 1 << 0;
 const OBS_SOURCE_AUDIO: u32 = 1 << 1;
 const OBS_SOURCE_ASYNC: u32 = 1 << 2;
 const OBS_SOURCE_ASYNC_VIDEO: u32 = OBS_SOURCE_ASYNC | OBS_SOURCE_VIDEO;
+
+const OBS_TASK_UI: u32 = 1;
 
 const OBS_ICON_TYPE_AUDIO_OUTPUT: u32 = 5;
 const OBS_ICON_TYPE_CAMERA: u32 = 9;
@@ -59,6 +66,19 @@ const SPEAKERS_MONO: u32 = 1;
 const SPEAKERS_STEREO: u32 = 2;
 const VIDEO_FORMAT_RGBA: u32 = 6;
 const LOG_INFO: i32 = 300;
+
+#[repr(C)]
+struct ObsAudioInfo {
+    samples_per_sec: u32,
+    speakers: u32,
+}
+
+#[repr(C)]
+struct ObsAudioData {
+    data: [*mut u8; 8],
+    frames: u32,
+    timestamp: u64,
+}
 
 #[repr(C)]
 struct ObsSourceAudio {
@@ -137,6 +157,9 @@ struct ObsSourceInfo {
     _pad_icon: u32,
 }
 
+type ObsTaskFn = unsafe extern "C" fn(*mut c_void);
+type ObsEnumSourcesCb = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
+
 struct ObsApi {
     obs_register_source_s: unsafe extern "C" fn(*const ObsSourceInfo, usize),
     obs_source_output_audio: unsafe extern "C" fn(*mut c_void, *const ObsSourceAudio),
@@ -155,12 +178,44 @@ struct ObsApi {
     obs_data_get_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char,
     os_gettime_ns: unsafe extern "C" fn() -> u64,
     blog: unsafe extern "C" fn(i32, *const c_char, ...),
+    // Extended v2.1.0 optional C ABI helpers (graceful fallback if unavailable)
+    obs_properties_add_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> *mut c_void>,
+    obs_data_set_default_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char, bool)>,
+    obs_data_get_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> bool>,
+    obs_get_audio_info: Option<unsafe extern "C" fn(*mut ObsAudioInfo) -> bool>,
+    obs_queue_task: Option<unsafe extern "C" fn(u32, ObsTaskFn, *mut c_void, bool)>,
+    obs_scene_from_source: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    obs_scene_find_source: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
+    obs_source_create: Option<
+        unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void, *mut c_void) -> *mut c_void,
+    >,
+    obs_scene_add: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
+    obs_source_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_data_create: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_data_set_int: Option<unsafe extern "C" fn(*mut c_void, *const c_char, i64)>,
+    obs_data_set_string: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
+    obs_data_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_enum_sources: Option<unsafe extern "C" fn(ObsEnumSourcesCb, *mut c_void)>,
+    obs_source_get_id: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
+    obs_source_get_name: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
+    obs_source_get_settings: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    obs_source_set_sync_offset: Option<unsafe extern "C" fn(*mut c_void, i64)>,
+    obs_source_get_sync_offset: Option<unsafe extern "C" fn(*const c_void) -> i64>,
+    obs_source_set_audio_mixers: Option<unsafe extern "C" fn(*mut c_void, u32)>,
+}
+
+struct ObsFrontendApi {
+    obs_frontend_get_current_scene: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_frontend_get_main_window_handle: Option<unsafe extern "C" fn() -> *mut c_void>,
 }
 
 unsafe impl Send for ObsApi {}
 unsafe impl Sync for ObsApi {}
+unsafe impl Send for ObsFrontendApi {}
+unsafe impl Sync for ObsFrontendApi {}
 
 static OBS_API: OnceLock<ObsApi> = OnceLock::new();
+static OBS_FRONTEND_API: OnceLock<ObsFrontendApi> = OnceLock::new();
 static DISCOVERED_SENDER_IP: OnceLock<Mutex<String>> = OnceLock::new();
 static DISCOVERED_WEB_PORT: AtomicU16 = AtomicU16::new(DEFAULT_WEB_PORT);
 static DISCOVERY_STOP: AtomicBool = AtomicBool::new(false);
@@ -206,6 +261,27 @@ unsafe fn init_obs_api() -> bool {
         obs_data_get_string,
         os_gettime_ns,
         blog,
+        obs_properties_add_bool: resolve_sym(hmod, b"obs_properties_add_bool\0"),
+        obs_data_set_default_bool: resolve_sym(hmod, b"obs_data_set_default_bool\0"),
+        obs_data_get_bool: resolve_sym(hmod, b"obs_data_get_bool\0"),
+        obs_get_audio_info: resolve_sym(hmod, b"obs_get_audio_info\0"),
+        obs_queue_task: resolve_sym(hmod, b"obs_queue_task\0"),
+        obs_scene_from_source: resolve_sym(hmod, b"obs_scene_from_source\0"),
+        obs_scene_find_source: resolve_sym(hmod, b"obs_scene_find_source\0"),
+        obs_source_create: resolve_sym(hmod, b"obs_source_create\0"),
+        obs_scene_add: resolve_sym(hmod, b"obs_scene_add\0"),
+        obs_source_release: resolve_sym(hmod, b"obs_source_release\0"),
+        obs_data_create: resolve_sym(hmod, b"obs_data_create\0"),
+        obs_data_set_int: resolve_sym(hmod, b"obs_data_set_int\0"),
+        obs_data_set_string: resolve_sym(hmod, b"obs_data_set_string\0"),
+        obs_data_release: resolve_sym(hmod, b"obs_data_release\0"),
+        obs_enum_sources: resolve_sym(hmod, b"obs_enum_sources\0"),
+        obs_source_get_id: resolve_sym(hmod, b"obs_source_get_id\0"),
+        obs_source_get_name: resolve_sym(hmod, b"obs_source_get_name\0"),
+        obs_source_get_settings: resolve_sym(hmod, b"obs_source_get_settings\0"),
+        obs_source_set_sync_offset: resolve_sym(hmod, b"obs_source_set_sync_offset\0"),
+        obs_source_get_sync_offset: resolve_sym(hmod, b"obs_source_get_sync_offset\0"),
+        obs_source_set_audio_mixers: resolve_sym(hmod, b"obs_source_set_audio_mixers\0"),
     });
     true
 }
@@ -218,24 +294,34 @@ fn start_discovery_thread() {
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"));
         let Ok(sock) = sock else { return };
         let _ = sock.set_broadcast(true);
-        // 1s read timeout: still wakes instantaneously (<0.05ms) when a beacon arrives,
-        // while cutting idle discovery thread wakeups by 3.3x!
+        // 1s read timeout: wakes instantaneously (<0.05ms) when a beacon arrives,
+        // while keeping idle wakeups ultra-low!
         let _ = sock.set_read_timeout(Some(Duration::from_millis(1000)));
 
         let hostname = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OBS-PC".to_string());
-        let mut last_tx = Instant::now() - Duration::from_secs(5);
+        let mut last_tx = Instant::now() - Duration::from_secs(12);
+        let mut last_sender_seen: Option<Instant> = None;
         let mut rx = [0u8; 256];
 
         while !DISCOVERY_STOP.load(Ordering::Relaxed) {
-            if last_tx.elapsed() >= Duration::from_secs(3) {
+            // Quiet Wi-Fi Discovery: slow broadcast from 3s -> 10s once Gaming PC is discovered & fresh!
+            let tx_interval = match last_sender_seen {
+                Some(ts) if ts.elapsed() < Duration::from_secs(15) => Duration::from_secs(10),
+                _ => Duration::from_secs(3),
+            };
+            if last_tx.elapsed() >= tx_interval {
                 last_tx = Instant::now();
-                let beacon = encode_discovery_beacon(
+                let link = detect_obs_link_type();
+                let beacon = encode_discovery_beacon_v2(
                     "obs",
                     &hostname,
                     DEFAULT_GAME_PORT,
                     DEFAULT_CHAT_PORT,
                     DEFAULT_MIC_PORT,
                     DEFAULT_WEB_PORT,
+                    DEFAULT_MUSIC_PORT,
+                    DEFAULT_RETURN_PORT,
+                    link,
                 );
                 let _ = sock.send_to(&beacon, ("255.255.255.255", DEFAULT_DISCOVERY_PORT));
             }
@@ -243,6 +329,7 @@ fn start_discovery_thread() {
             while let Ok((n, src)) = sock.recv_from(&mut rx) {
                 if let Some(b) = decode_discovery_beacon(&rx[..n]) {
                     if b.role == "sender" {
+                        last_sender_seen = Some(Instant::now());
                         let ip_str = src.ip().to_string();
                         if let Some(slot) = DISCOVERED_SENDER_IP.get() {
                             if let Ok(mut ip) = slot.lock() {
@@ -257,8 +344,11 @@ fn start_discovery_thread() {
                             b.hostname,
                             b.game_port,
                             b.chat_port,
+                            b.music_port,
                             b.mic_port,
+                            b.return_port,
                             b.web_port,
+                            b.link_type,
                         );
                     }
                 }
@@ -312,6 +402,7 @@ impl SourceShared {
             0 => (DEFAULT_GAME_PORT, BUS_GAME as i64),
             1 => (DEFAULT_CHAT_PORT, BUS_CHAT as i64),
             2 => (DEFAULT_MIC_PORT, BUS_MIC as i64),
+            4 => (DEFAULT_MUSIC_PORT, BUS_MUSIC as i64),
             _ => (self.custom_port.load(Ordering::Relaxed), -1),
         }
     }
@@ -460,7 +551,8 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
             if let Some(addr) = cached_hello_addr {
                 let now_us = unsafe { (api.os_gettime_ns)() } / 1000;
                 let sid = if bus_filter >= 0 { bus_filter as u8 } else { BUS_GAME };
-                let hello = encode_hello(sid, now_us);
+                let flags = if is_obs_on_wifi() { HELLO_FLAG_WIFI } else { 0 };
+                let hello = encode_hello_with_flags(sid, flags, now_us);
                 let _ = s.send_to(&hello, addr);
             }
         }
@@ -579,7 +671,7 @@ unsafe extern "C" fn source_get_properties(_data: *mut c_void) -> *mut c_void {
     let bus_list = (api.obs_properties_add_list)(
         props,
         b"bus_preset\0".as_ptr() as *const c_char,
-        b"Audio Bus (Game / Chat / Mic)\0".as_ptr() as *const c_char,
+        b"Audio Bus (Game / Chat / Music / Mic)\0".as_ptr() as *const c_char,
         OBS_COMBO_TYPE_LIST,
         OBS_COMBO_FORMAT_INT,
     );
@@ -592,6 +684,11 @@ unsafe extern "C" fn source_get_properties(_data: *mut c_void) -> *mut c_void {
         bus_list,
         b"Chat / Voice Bus (UDP 48201 - Stereo)\0".as_ptr() as *const c_char,
         1,
+    );
+    (api.obs_property_list_add_int)(
+        bus_list,
+        b"Music / VOD Bus (UDP 48204 - Stereo)\0".as_ptr() as *const c_char,
+        4,
     );
     (api.obs_property_list_add_int)(
         bus_list,
@@ -648,9 +745,14 @@ unsafe extern "C" fn source_create(settings: *mut c_void, source: *mut c_void) -
         0 => DEFAULT_GAME_PORT,
         1 => DEFAULT_CHAT_PORT,
         2 => DEFAULT_MIC_PORT,
+        4 => DEFAULT_MUSIC_PORT,
         _ => custom_port,
     };
-    let metrics = AudioSourceMetrics::new(bus_preset, init_port, jitter_ms);
+    let metrics = AudioSourceMetrics::new(bus_preset, init_port, jitter_ms, source as usize);
+    if let Some(get_sync) = api.obs_source_get_sync_offset {
+        let cur_ns = get_sync(source);
+        metrics.sync_offset_ms.store(cur_ns / 1_000_000, Ordering::Relaxed);
+    }
     register_audio_source(metrics.clone());
 
     let shared = Arc::new(SourceShared {
@@ -703,6 +805,7 @@ unsafe extern "C" fn source_destroy(data: *mut c_void) {
         return;
     }
     let mut boxed = Box::from_raw(data as *mut ReceiverSource);
+    boxed.shared.metrics.obs_source_ptr.store(0, Ordering::Release);
     boxed.shared.stop.store(true, Ordering::Relaxed);
     unregister_audio_source(boxed.shared.metrics.id);
     if let Some(h) = boxed.worker.take() {
@@ -787,9 +890,18 @@ fn mirror_rgba_in_place(rgba: &mut [u8], w: usize, h: usize) {
 fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) {
     let Some(api) = OBS_API.get() else { return };
     let mut hdr_buf = [0u8; CAM_HEADER_SIZE];
-    let mut jpeg_buf = Vec::<u8>::with_capacity(262_144);
-    // Single reusable RGBA frame buffer -> ZERO per-frame heap allocation (saves 220-500 MB/s churn!)
+    let mut jpeg_buf = Vec::<u8>::new();
+    // Single reusable RGBA frame buffer -> ZERO per-frame heap allocation; auto-freed after 5s hidden/idle!
     let mut rgba_buf = Vec::<u8>::new();
+    let mut idle_since: Option<Instant> = None;
+
+    let release_idle_ram = |idle_since: &mut Option<Instant>, rgba: &mut Vec<u8>, jpeg: &mut Vec<u8>| {
+        let start = idle_since.get_or_insert_with(Instant::now);
+        if start.elapsed() >= Duration::from_secs(5) && (rgba.capacity() > 0 || jpeg.capacity() > 0) {
+            *rgba = Vec::new();
+            *jpeg = Vec::new();
+        }
+    };
 
     while !shared.stop.load(Ordering::Relaxed) {
         shared.reconnect_needed.store(false, Ordering::Relaxed);
@@ -798,6 +910,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             unsafe {
                 (api.obs_source_output_video)(source_ptr.0, ptr::null());
             }
+            release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
             thread::sleep(Duration::from_millis(80));
             continue;
         }
@@ -805,6 +918,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let manual_ip = shared.sender_ip.lock().unwrap().clone();
         let target_ip = resolve_target_ip(&manual_ip);
         if target_ip.is_empty() {
+            release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
             thread::sleep(Duration::from_millis(400));
             continue;
         }
@@ -828,6 +942,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
 
         let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(1200))
         else {
+            release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
             thread::sleep(Duration::from_millis(800));
             continue;
         };
@@ -842,6 +957,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             continue;
         }
 
+        idle_since = None;
         unsafe {
             (api.blog)(
                 LOG_INFO,
@@ -853,6 +969,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         shared.metrics.connected.store(true, Ordering::Relaxed);
         let mut fps_win_start = Instant::now();
         let mut fps_win_frames: u32 = 0;
+        let mut last_decode_done = Instant::now() - Duration::from_secs(1);
+        let mut skip_streak: u8 = 0;
 
         while !shared.stop.load(Ordering::Relaxed)
             && shared.visible.load(Ordering::Relaxed)
@@ -882,6 +1000,14 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 break;
             }
 
+            // Wi-Fi Burst Stale-Frame Skip Guard: if a TCP burst delivers back-to-back queued frames (<2ms apart),
+            // skip decoding intermediate stale frames to keep laptop CPU low and lip-sync tight!
+            if last_decode_done.elapsed() < Duration::from_millis(2) && skip_streak < 3 {
+                skip_streak += 1;
+                continue;
+            }
+            skip_streak = 0;
+
             let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
             let mut dec = JpegDecoder::new_with_options(Cursor::new(&jpeg_buf[..]), opts);
             if dec.decode_headers().is_err() {
@@ -900,6 +1026,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             if dec.decode_into(&mut rgba_buf[..needed]).is_err() {
                 continue;
             }
+            last_decode_done = Instant::now();
 
             if hdr.is_mirrored() {
                 mirror_rgba_in_place(&mut rgba_buf[..needed], w, h);
@@ -1090,6 +1217,604 @@ unsafe extern "C" fn cam_destroy(data: *mut c_void) {
 }
 
 // ============================================================================
+// SOURCE 3 (FILTER): PulseLink Audio Return (OBS Alerts/TTS -> Gaming PC Headphones)
+// - Runs inline on OBS's audio thread: ZERO extra threads, ZERO per-frame heap allocs!
+// - Built-in 1.5s DTX silence gate: 0% CPU & 0 kbps Wi-Fi when no alerts are playing!
+// ============================================================================
+
+struct ReturnFilterState {
+    sock: Option<UdpSocket>,
+    target_ip_cfg: Mutex<String>,
+    target_port: AtomicU16,
+    fec_auto: AtomicBool,
+    cached_ip: String,
+    cached_addr: Option<SocketAddr>,
+    last_resolve: Instant,
+    seq: u32,
+    silent_ms: u32,
+    sent_dtx_end: bool,
+    fifo: Vec<f32>,
+    pkt_buf: Vec<u8>,
+    prev_payload: Vec<u8>,
+    fec_buf: Vec<u8>,
+    metrics: Arc<ReturnFilterMetrics>,
+}
+
+impl ReturnFilterState {
+    fn new(target_ip: String, port: u16, fec_auto: bool) -> Self {
+        let sock = UdpSocket::bind("0.0.0.0:0").ok();
+        if let Some(ref s) = sock {
+            let _ = s.set_nonblocking(true);
+        }
+        let metrics = ReturnFilterMetrics::new(port);
+        register_return_filter(metrics.clone());
+        Self {
+            sock,
+            target_ip_cfg: Mutex::new(target_ip),
+            target_port: AtomicU16::new(port),
+            fec_auto: AtomicBool::new(fec_auto),
+            cached_ip: String::new(),
+            cached_addr: None,
+            last_resolve: Instant::now() - Duration::from_secs(10),
+            seq: 0,
+            silent_ms: 2000,
+            sent_dtx_end: true,
+            fifo: Vec::with_capacity(MAX_FRAME_SAMPLES * 4),
+            pkt_buf: Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4),
+            prev_payload: Vec::with_capacity(MAX_FRAME_SAMPLES * 4),
+            fec_buf: Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4),
+            metrics,
+        }
+    }
+
+    fn refresh_addr_if_needed(&mut self) -> Option<SocketAddr> {
+        let port = self.target_port.load(Ordering::Relaxed);
+        if self.last_resolve.elapsed() >= Duration::from_secs(2) || self.cached_addr.is_none() {
+            self.last_resolve = Instant::now();
+            let manual = self
+                .target_ip_cfg
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let ip = resolve_target_ip(&manual);
+            if ip != self.cached_ip || self.cached_addr.map(|a| a.port()) != Some(port) {
+                self.cached_ip = ip.clone();
+                self.cached_addr = if !ip.is_empty() {
+                    format!("{ip}:{port}")
+                        .to_socket_addrs()
+                        .ok()
+                        .and_then(|mut it| it.next())
+                } else {
+                    None
+                };
+            }
+        }
+        self.cached_addr
+    }
+}
+
+unsafe extern "C" fn ret_get_name(_type_data: *mut c_void) -> *const c_char {
+    b"PulseLink Audio Return (to Gaming PC Headphones)\0".as_ptr() as *const c_char
+}
+
+unsafe extern "C" fn ret_get_defaults(settings: *mut c_void) {
+    if let Some(api) = OBS_API.get() {
+        (api.obs_data_set_default_string)(
+            settings,
+            b"target_ip\0".as_ptr() as *const c_char,
+            b"auto\0".as_ptr() as *const c_char,
+        );
+        (api.obs_data_set_default_int)(
+            settings,
+            b"return_port\0".as_ptr() as *const c_char,
+            DEFAULT_RETURN_PORT as i64,
+        );
+        if let Some(set_b) = api.obs_data_set_default_bool {
+            set_b(settings, b"wifi_fec\0".as_ptr() as *const c_char, true);
+        }
+    }
+}
+
+unsafe extern "C" fn ret_get_properties(_data: *mut c_void) -> *mut c_void {
+    let Some(api) = OBS_API.get() else {
+        return ptr::null_mut();
+    };
+    let props = (api.obs_properties_create)();
+    (api.obs_properties_add_text)(
+        props,
+        b"target_ip\0".as_ptr() as *const c_char,
+        b"Gaming PC IP ('auto' = Auto-Discover LAN)\0".as_ptr() as *const c_char,
+        OBS_TEXT_DEFAULT,
+    );
+    (api.obs_properties_add_int)(
+        props,
+        b"return_port\0".as_ptr() as *const c_char,
+        b"Return UDP Port (Default 48203)\0".as_ptr() as *const c_char,
+        1024,
+        65535,
+        1,
+    );
+    if let Some(add_b) = api.obs_properties_add_bool {
+        add_b(
+            props,
+            b"wifi_fec\0".as_ptr() as *const c_char,
+            b"Auto XOR-2 FEC on Wi-Fi\0".as_ptr() as *const c_char,
+        );
+    }
+    props
+}
+
+unsafe extern "C" fn ret_create(settings: *mut c_void, _source: *mut c_void) -> *mut c_void {
+    let Some(api) = OBS_API.get() else {
+        return ptr::null_mut();
+    };
+    let target_ip = read_c_string((api.obs_data_get_string)(
+        settings,
+        b"target_ip\0".as_ptr() as *const c_char,
+    ));
+    let port = (api.obs_data_get_int)(settings, b"return_port\0".as_ptr() as *const c_char)
+        .clamp(1024, 65535) as u16;
+    let fec = api
+        .obs_data_get_bool
+        .map(|f| f(settings, b"wifi_fec\0".as_ptr() as *const c_char))
+        .unwrap_or(true);
+
+    Box::into_raw(Box::new(ReturnFilterState::new(target_ip, port, fec))) as *mut c_void
+}
+
+unsafe extern "C" fn ret_update(data: *mut c_void, settings: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    let Some(api) = OBS_API.get() else { return };
+    let st = &mut *(data as *mut ReturnFilterState);
+    let target_ip = read_c_string((api.obs_data_get_string)(
+        settings,
+        b"target_ip\0".as_ptr() as *const c_char,
+    ));
+    let port = (api.obs_data_get_int)(settings, b"return_port\0".as_ptr() as *const c_char)
+        .clamp(1024, 65535) as u16;
+    let fec = api
+        .obs_data_get_bool
+        .map(|f| f(settings, b"wifi_fec\0".as_ptr() as *const c_char))
+        .unwrap_or(true);
+
+    if let Ok(mut g) = st.target_ip_cfg.lock() {
+        *g = target_ip;
+    }
+    st.target_port.store(port, Ordering::Relaxed);
+    st.metrics.port.store(port, Ordering::Relaxed);
+    st.fec_auto.store(fec, Ordering::Relaxed);
+    st.cached_addr = None;
+}
+
+unsafe extern "C" fn ret_destroy(data: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    let boxed = Box::from_raw(data as *mut ReturnFilterState);
+    unregister_return_filter(boxed.metrics.id);
+}
+
+unsafe extern "C" fn ret_filter_audio(data: *mut c_void, audio: *mut c_void) -> *mut c_void {
+    if data.is_null() || audio.is_null() {
+        return audio;
+    }
+    let st = &mut *(data as *mut ReturnFilterState);
+    let a = &*(audio as *const ObsAudioData);
+    let frames = a.frames as usize;
+    if frames == 0 || frames > 8192 || a.data[0].is_null() {
+        return audio;
+    }
+
+    let left = std::slice::from_raw_parts(a.data[0] as *const f32, frames);
+    let right = if !a.data[1].is_null() {
+        std::slice::from_raw_parts(a.data[1] as *const f32, frames)
+    } else {
+        left
+    };
+
+    // Ultra-fast silence peak pre-check: if totally silent and already in DTX sleep, skip ALL work!
+    let mut peak = 0.0f32;
+    for i in 0..frames {
+        let al = left[i].abs();
+        let ar = right[i].abs();
+        if al > peak {
+            peak = al;
+        }
+        if ar > peak {
+            peak = ar;
+        }
+    }
+
+    let mut obs_sr = SAMPLE_RATE;
+    if let Some(api) = OBS_API.get() {
+        if let Some(get_ai) = api.obs_get_audio_info {
+            let mut info = ObsAudioInfo {
+                samples_per_sec: SAMPLE_RATE,
+                speakers: SPEAKERS_STEREO,
+            };
+            if get_ai(&mut info) && info.samples_per_sec >= 8000 {
+                obs_sr = info.samples_per_sec;
+            }
+        }
+    }
+    let chunk_ms = (((frames as u64) * 1000) / (obs_sr as u64)).max(1) as u32;
+
+    if peak <= 1e-4 {
+        st.silent_ms = st.silent_ms.saturating_add(chunk_ms);
+        if st.silent_ms >= 1500 {
+            if !st.sent_dtx_end {
+                st.sent_dtx_end = true;
+                st.fifo.clear();
+                st.prev_payload.clear();
+                st.metrics.active.store(false, Ordering::Relaxed);
+                if let Some(addr) = st.refresh_addr_if_needed() {
+                    if let Some(ref sock) = st.sock {
+                        let dtx = encode_dtx_keepalive(BUS_RETURN, 2, st.seq);
+                        let _ = sock.send_to(&dtx, addr);
+                    }
+                }
+            }
+            return audio;
+        }
+    } else {
+        st.silent_ms = 0;
+        st.sent_dtx_end = false;
+    }
+
+    // Interleave (with lightweight linear resampling if OBS runs at 44.1 kHz instead of 48 kHz)
+    if obs_sr == SAMPLE_RATE {
+        for i in 0..frames {
+            st.fifo.push(left[i]);
+            st.fifo.push(right[i]);
+        }
+    } else {
+        let out_frames = ((frames as f64) * (SAMPLE_RATE as f64) / (obs_sr as f64))
+            .round()
+            .max(1.0) as usize;
+        let ratio = (frames as f64) / (out_frames as f64);
+        for i in 0..out_frames {
+            let pos = (i as f64) * ratio;
+            let idx = (pos as usize).min(frames - 1);
+            let next = (idx + 1).min(frames - 1);
+            let frac = (pos - idx as f64) as f32;
+            st.fifo.push(left[idx] + (left[next] - left[idx]) * frac);
+            st.fifo.push(right[idx] + (right[next] - right[idx]) * frac);
+        }
+    }
+
+    // Emit 10 ms stereo frames (480 frames = 960 f32 samples)
+    let frame_stereo = 480 * 2;
+    let Some(addr) = st.refresh_addr_if_needed() else {
+        if st.fifo.len() > frame_stereo * 4 {
+            st.fifo.clear();
+        }
+        return audio;
+    };
+    let use_fec = st.fec_auto.load(Ordering::Relaxed) && is_obs_on_wifi();
+
+    while st.fifo.len() >= frame_stereo {
+        encode_pcm_packet(BUS_RETURN, 2, st.seq, &st.fifo[..frame_stereo], &mut st.pkt_buf);
+        st.fifo.drain(..frame_stereo);
+        if let Some(ref sock) = st.sock {
+            if sock.send_to(&st.pkt_buf, addr).is_ok() {
+                st.metrics.packets_sent.fetch_add(1, Ordering::Relaxed);
+                st.metrics.active.store(true, Ordering::Relaxed);
+                st.metrics.last_tx_ms.store(uptime_ms(), Ordering::Relaxed);
+            }
+            if use_fec {
+                if (st.seq & 1) == 0 {
+                    st.prev_payload.clear();
+                    st.prev_payload.extend_from_slice(&st.pkt_buf[HEADER_SIZE..]);
+                } else if !st.prev_payload.is_empty()
+                    && st.prev_payload.len() == st.pkt_buf.len() - HEADER_SIZE
+                {
+                    encode_xor_parity(
+                        BUS_RETURN,
+                        2,
+                        st.seq,
+                        &st.prev_payload,
+                        &st.pkt_buf[HEADER_SIZE..],
+                        &mut st.fec_buf,
+                    );
+                    let _ = sock.send_to(&st.fec_buf, addr);
+                }
+            }
+        }
+        st.seq = st.seq.wrapping_add(1);
+    }
+
+    audio
+}
+
+// ============================================================================
+// THREAD-SAFE OBS UI ACTIONS (1-Click Auto-Setup, Moonlight Check, Sync Offset)
+// All OBS scene/source mutations run safely on OBS's UI thread via `obs_queue_task`.
+// ============================================================================
+
+#[derive(Clone, Debug, Default)]
+pub struct AutoSetupReport {
+    pub created: Vec<String>,
+    pub skipped: Vec<String>,
+    pub vod_track2_excluded: bool,
+}
+
+pub fn get_obs_main_hwnd() -> isize {
+    let Some(fe) = OBS_FRONTEND_API.get() else {
+        return 0;
+    };
+    let Some(get_hwnd) = fe.obs_frontend_get_main_window_handle else {
+        return 0;
+    };
+    unsafe { get_hwnd() as isize }
+}
+
+fn run_on_obs_ui_thread<F, R>(f: F) -> Option<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let api = OBS_API.get()?;
+    let queue_task = api.obs_queue_task?;
+    struct Job<F, R> {
+        func: Option<F>,
+        done: Arc<(Mutex<Option<R>>, Condvar)>,
+    }
+    unsafe extern "C" fn trampoline<F, R>(param: *mut c_void)
+    where
+        F: FnOnce() -> R,
+    {
+        let mut job = Box::from_raw(param as *mut Job<F, R>);
+        if let Some(f) = job.func.take() {
+            let res = f();
+            let (lock, cv) = &*job.done;
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(res);
+                cv.notify_one();
+            }
+        }
+    }
+
+    let done = Arc::new((Mutex::new(None), Condvar::new()));
+    let job = Box::new(Job {
+        func: Some(f),
+        done: done.clone(),
+    });
+    let raw = Box::into_raw(job) as *mut c_void;
+    unsafe {
+        queue_task(OBS_TASK_UI, trampoline::<F, R>, raw, false);
+    }
+    let (lock, cv) = &*done;
+    let guard = lock.lock().ok()?;
+    let (mut g, _) = cv.wait_timeout(guard, Duration::from_millis(1500)).ok()?;
+    g.take()
+}
+
+pub fn inspect_obs_scene_health() -> SceneHealthSnapshot {
+    run_on_obs_ui_thread(|| {
+        let mut snap = SceneHealthSnapshot::default();
+        let Some(api) = OBS_API.get() else {
+            return snap;
+        };
+        let (Some(enum_fn), Some(get_id)) = (api.obs_enum_sources, api.obs_source_get_id) else {
+            return snap;
+        };
+        unsafe extern "C" fn cb(param: *mut c_void, source: *mut c_void) -> bool {
+            let snap = &mut *(param as *mut SceneHealthSnapshot);
+            let Some(api) = OBS_API.get() else {
+                return false;
+            };
+            let id = read_c_string((api.obs_source_get_id.unwrap())(source));
+            let id_low = id.to_ascii_lowercase();
+            if id_low == "pulselink_audio_receiver" {
+                snap.pulselink_audio_count += 1;
+            } else if id_low == "pulselink_camera_receiver" {
+                snap.pulselink_cam_count += 1;
+            } else if id_low.contains("moonlight") {
+                snap.moonlight_found = true;
+                if let Some(get_name) = api.obs_source_get_name {
+                    snap.moonlight_source_name = read_c_string(get_name(source));
+                }
+                // Check Moonlight OBS audio setting: `audio_channels` != 0 or string != "disabled" -> warn!
+                if let (Some(get_settings), Some(rel_data)) =
+                    (api.obs_source_get_settings, api.obs_data_release)
+                {
+                    let settings = get_settings(source);
+                    if !settings.is_null() {
+                        let ac_int = (api.obs_data_get_int)(
+                            settings,
+                            b"audio_channels\0".as_ptr() as *const c_char,
+                        );
+                        let ac_str = read_c_string((api.obs_data_get_string)(
+                            settings,
+                            b"audio_channels\0".as_ptr() as *const c_char,
+                        ))
+                        .to_ascii_lowercase();
+                        let audio_off = ac_int == 0
+                            && (ac_str.is_empty()
+                                || ac_str.contains("disab")
+                                || ac_str == "0"
+                                || ac_str == "none");
+                        if !audio_off {
+                            snap.moonlight_audio_enabled = true;
+                        }
+                        rel_data(settings);
+                    }
+                }
+            }
+            true
+        }
+        unsafe {
+            let _ = get_id;
+            enum_fn(cb, &mut snap as *mut SceneHealthSnapshot as *mut c_void);
+            // Also refresh live sync_offset_ms for all PulseLink Audio sources
+            if let Some(get_sync) = api.obs_source_get_sync_offset {
+                for (_id, ptr_val, m) in list_audio_source_ptrs(None) {
+                    let ns = get_sync(ptr_val as *const c_void);
+                    m.sync_offset_ms.store(ns / 1_000_000, Ordering::Relaxed);
+                }
+            }
+        }
+        snap
+    })
+    .unwrap_or_default()
+}
+
+pub fn run_one_click_auto_setup(
+    include_music: bool,
+    include_cam: bool,
+    vod_exclude_track2: bool,
+) -> Result<AutoSetupReport, String> {
+    let res = run_on_obs_ui_thread(move || -> Result<AutoSetupReport, String> {
+        let api = OBS_API.get().ok_or("OBS API unavailable")?;
+        let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+        let get_scene = fe
+            .obs_frontend_get_current_scene
+            .ok_or("obs_frontend_get_current_scene unavailable")?;
+        let scene_from = api
+            .obs_scene_from_source
+            .ok_or("obs_scene_from_source unavailable")?;
+        let find_src = api
+            .obs_scene_find_source
+            .ok_or("obs_scene_find_source unavailable")?;
+        let create_src = api.obs_source_create.ok_or("obs_source_create unavailable")?;
+        let scene_add = api.obs_scene_add.ok_or("obs_scene_add unavailable")?;
+        let rel_src = api
+            .obs_source_release
+            .ok_or("obs_source_release unavailable")?;
+        let data_create = api.obs_data_create.ok_or("obs_data_create unavailable")?;
+        let data_set_int = api.obs_data_set_int.ok_or("obs_data_set_int unavailable")?;
+        let data_set_str = api
+            .obs_data_set_string
+            .ok_or("obs_data_set_string unavailable")?;
+        let data_rel = api.obs_data_release.ok_or("obs_data_release unavailable")?;
+
+        unsafe {
+            let scene_src = get_scene();
+            if scene_src.is_null() {
+                return Err("No active OBS scene".to_string());
+            }
+            let scene = scene_from(scene_src);
+            if scene.is_null() {
+                rel_src(scene_src);
+                return Err("Current source is not a scene".to_string());
+            }
+
+            let mut report = AutoSetupReport::default();
+            let mut audio_specs: Vec<(&str, i64, bool)> = vec![
+                ("PulseLink - Game Audio", 0, false),
+                ("PulseLink - Chat Audio", 1, false),
+                ("PulseLink - Gaming PC Mic", 2, false),
+            ];
+            if include_music {
+                audio_specs.insert(2, ("PulseLink - Music / VOD", 4, vod_exclude_track2));
+            }
+
+            let default_jitter = if is_obs_on_wifi() { 15 } else { 10 };
+
+            for (name, preset, exclude_vod_t2) in audio_specs {
+                let cname = CString::new(name).unwrap();
+                if !find_src(scene, cname.as_ptr()).is_null() {
+                    report.skipped.push(name.to_string());
+                    continue;
+                }
+                let settings = data_create();
+                data_set_int(settings, b"bus_preset\0".as_ptr() as *const c_char, preset);
+                data_set_str(
+                    settings,
+                    b"sender_ip\0".as_ptr() as *const c_char,
+                    b"auto\0".as_ptr() as *const c_char,
+                );
+                data_set_int(
+                    settings,
+                    b"jitter_ms\0".as_ptr() as *const c_char,
+                    default_jitter,
+                );
+                let src = create_src(
+                    b"pulselink_audio_receiver\0".as_ptr() as *const c_char,
+                    cname.as_ptr(),
+                    settings,
+                    ptr::null_mut(),
+                );
+                data_rel(settings);
+                if !src.is_null() {
+                    if exclude_vod_t2 {
+                        // Bitmask 0b111101 (0x3D): Track 1 Live ON, Track 2 Twitch VOD OFF!
+                        if let Some(set_mix) = api.obs_source_set_audio_mixers {
+                            set_mix(src, 0x3D);
+                            report.vod_track2_excluded = true;
+                        }
+                    }
+                    let _ = scene_add(scene, src);
+                    rel_src(src);
+                    report.created.push(name.to_string());
+                }
+            }
+
+            if include_cam {
+                let name = "PulseLink - Gaming PC Webcam";
+                let cname = CString::new(name).unwrap();
+                if !find_src(scene, cname.as_ptr()).is_null() {
+                    report.skipped.push(name.to_string());
+                } else {
+                    let settings = data_create();
+                    data_set_str(
+                        settings,
+                        b"sender_ip\0".as_ptr() as *const c_char,
+                        b"auto\0".as_ptr() as *const c_char,
+                    );
+                    data_set_int(
+                        settings,
+                        b"web_port\0".as_ptr() as *const c_char,
+                        DEFAULT_WEB_PORT as i64,
+                    );
+                    let src = create_src(
+                        b"pulselink_camera_receiver\0".as_ptr() as *const c_char,
+                        cname.as_ptr(),
+                        settings,
+                        ptr::null_mut(),
+                    );
+                    data_rel(settings);
+                    if !src.is_null() {
+                        let _ = scene_add(scene, src);
+                        rel_src(src);
+                        report.created.push(name.to_string());
+                    }
+                }
+            }
+
+            rel_src(scene_src);
+            Ok(report)
+        }
+    });
+    match res {
+        Some(r) => r,
+        None => Err("OBS UI task timed out".to_string()),
+    }
+}
+
+pub fn apply_sync_offset_ms(target_id: Option<u64>, offset_ms: i64) -> usize {
+    let clamped = offset_ms.clamp(-950, 2000);
+    run_on_obs_ui_thread(move || {
+        let Some(api) = OBS_API.get() else { return 0 };
+        let Some(set_sync) = api.obs_source_set_sync_offset else {
+            return 0;
+        };
+        let mut updated = 0usize;
+        for (_id, ptr_val, m) in list_audio_source_ptrs(target_id) {
+            unsafe {
+                set_sync(ptr_val as *mut c_void, clamped * 1_000_000);
+            }
+            m.sync_offset_ms.store(clamped, Ordering::Relaxed);
+            updated += 1;
+        }
+        updated
+    })
+    .unwrap_or(0)
+}
+
+// ============================================================================
 // OBS FRONTEND TOOLS MENU INTEGRATION (ABI-safe Pure-C Dynamic Lookup)
 // ============================================================================
 
@@ -1106,6 +1831,13 @@ unsafe fn register_tools_menu_item() -> bool {
     if hmod == 0 {
         return false;
     }
+    let _ = OBS_FRONTEND_API.set(ObsFrontendApi {
+        obs_frontend_get_current_scene: resolve_sym(hmod, b"obs_frontend_get_current_scene\0"),
+        obs_frontend_get_main_window_handle: resolve_sym(
+            hmod,
+            b"obs_frontend_get_main_window_handle\0",
+        ),
+    });
     let Some(add_item): Option<ObsFrontendAddToolsMenuItemFn> =
         resolve_sym(hmod, b"obs_frontend_add_tools_menu_item\0")
     else {
@@ -1135,12 +1867,12 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    b"PulseLink OBS Plugin v2.0.2\0".as_ptr() as *const c_char
+    b"PulseLink OBS Plugin v2.1.0\0".as_ptr() as *const c_char
 }
 
 #[no_mangle]
 pub extern "C" fn obs_module_description() -> *const c_char {
-    b"Zero-lag Rust Dual-PC 3-Bus Audio, Camera Receiver & Tools Diagnostics/Updater\0"
+    b"Zero-lag Rust Dual-PC 4-Bus Audio, Audio Return Filter, Camera Receiver & Native Settings\0"
         .as_ptr() as *const c_char
 }
 
@@ -1241,15 +1973,58 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     };
     (api.obs_register_source_s)(&cam_info, size_of::<ObsSourceInfo>());
 
+    let ret_filter_info = ObsSourceInfo {
+        id: b"pulselink_audio_return_filter\0".as_ptr() as *const c_char,
+        type_: OBS_SOURCE_TYPE_FILTER,
+        output_flags: OBS_SOURCE_AUDIO,
+        get_name: Some(ret_get_name),
+        create: Some(ret_create),
+        destroy: Some(ret_destroy),
+        get_width: None,
+        get_height: None,
+        get_defaults: Some(ret_get_defaults),
+        get_properties: Some(ret_get_properties),
+        update: Some(ret_update),
+        activate: None,
+        deactivate: None,
+        show: None,
+        hide: None,
+        video_tick: None,
+        video_render: None,
+        filter_video: None,
+        filter_audio: Some(ret_filter_audio),
+        enum_active_sources: None,
+        save: None,
+        load: None,
+        mouse_click: None,
+        mouse_move: None,
+        mouse_wheel: None,
+        focus: None,
+        key_click: None,
+        filter_remove: None,
+        type_data: ptr::null_mut(),
+        free_type_data: None,
+        audio_render: None,
+        enum_all_sources: None,
+        transition_start: None,
+        transition_stop: None,
+        get_defaults2: None,
+        get_properties2: None,
+        audio_mix: None,
+        icon_type: OBS_ICON_TYPE_AUDIO_OUTPUT,
+        _pad_icon: 0,
+    };
+    (api.obs_register_source_s)(&ret_filter_info, size_of::<ObsSourceInfo>());
+
     let tools_ok = register_tools_menu_item();
 
     (api.blog)(
         LOG_INFO,
         if tools_ok {
-            b"[PulseLink] v2.0.2 Native Rust OBS Audio + Camera Receiver + Tools Menu loaded\0"
+            b"[PulseLink] v2.1.0 Native Rust OBS 4-Bus Audio + Return Filter + Camera + Native Settings loaded\0"
                 .as_ptr() as *const c_char
         } else {
-            b"[PulseLink] v2.0.2 Native Rust OBS Audio + Camera Receiver loaded (no frontend tools menu)\0"
+            b"[PulseLink] v2.1.0 Native Rust OBS 4-Bus Audio + Return Filter + Camera loaded\0"
                 .as_ptr() as *const c_char
         },
     );
@@ -1259,22 +2034,12 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
 #[no_mangle]
 pub extern "C" fn obs_module_unload() {
     DISCOVERY_STOP.store(true, Ordering::Relaxed);
-    tools_panel::stop_panel_server();
+    tools_panel::close_panel();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn http_req(port: u16, method: &str, path: &str) -> String {
-        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect panel");
-        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-        s.write_all(req.as_bytes()).unwrap();
-        let mut out = String::new();
-        let _ = s.read_to_string(&mut out);
-        out
-    }
 
     #[test]
     fn test_mirror_rgba_and_obs_abi() {
@@ -1287,8 +2052,10 @@ mod tests {
         assert_eq!(&px[8..16], &[255, 255, 255, 255, 0, 0, 255, 255]);
 
         assert_eq!(OBS_SOURCE_ASYNC_VIDEO, 5);
+        assert_eq!(OBS_SOURCE_TYPE_FILTER, 1);
         assert_eq!(OBS_ICON_TYPE_CAMERA, 9);
         assert_eq!(VIDEO_FORMAT_RGBA, 6);
+        assert_eq!(size_of::<ObsAudioData>(), 80);
         assert!(size_of::<ObsSourceFrame>() >= 200);
         assert!(!telemetry::PLUGIN_VERSION.is_empty());
     }
@@ -1300,52 +2067,34 @@ mod tests {
             h,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        assert!(updater::parse_semver("v2.0.2") > updater::parse_semver("v2.0.1"));
+        assert!(updater::parse_semver("v2.1.0") > updater::parse_semver("v2.0.2"));
         assert!(updater::parse_semver("v2.1.0") > updater::parse_semver("v2.0.9"));
-        assert_eq!(updater::parse_semver("2.0.2"), (2, 0, 2));
+        assert_eq!(updater::parse_semver("2.1.0"), (2, 1, 0));
     }
 
     #[test]
-    fn test_on_demand_tools_panel_and_zero_idle_shutdown() {
-        let port = tools_panel::start_panel_server_headless(0).expect("start headless panel");
-        assert!(tools_panel::is_panel_running());
-
-        // 1. HTML UI loads cleanly
-        let html = http_req(port, "GET", "/");
-        assert!(html.starts_with("HTTP/1.1 200 OK"));
-        assert!(html.contains("PulseLink OBS Settings"));
-
-        // 2. Status JSON exposes version + source lists + update state
-        let status = http_req(port, "GET", "/api/status");
-        assert!(status.starts_with("HTTP/1.1 200 OK"));
-        assert!(status.contains("\"plugin_version\""));
-        assert!(status.contains("\"audio_sources\""));
-
-        // 3. Test tone triggers registered mock audio source
-        let m = AudioSourceMetrics::new(0, DEFAULT_GAME_PORT, 10);
+    fn test_telemetry_music_bus_return_filter_and_native_dialog_state() {
+        let m = AudioSourceMetrics::new(4, DEFAULT_MUSIC_PORT, 15, 0);
         register_audio_source(m.clone());
-        let tone = http_req(port, "POST", &format!("/api/test-tone?id={}", m.id));
-        assert!(tone.contains("\"ok\":true"));
+        let rf = ReturnFilterMetrics::new(DEFAULT_RETURN_PORT);
+        register_return_filter(rf.clone());
+
+        let (audio, _cam) = telemetry::snapshot_sources();
+        let found = audio.iter().find(|s| s.id == m.id).expect("music source registered");
+        assert_eq!(found.bus_name, "Music / VOD");
+        assert_eq!(found.port, DEFAULT_MUSIC_PORT);
+        assert!(found.est_latency_ms >= 20.0);
+
+        let rets = telemetry::snapshot_return_filters();
+        assert!(rets.iter().any(|r| r.id == rf.id && r.port == DEFAULT_RETURN_PORT));
+
+        let triggered = telemetry::trigger_test_tone(Some(m.id));
+        assert_eq!(triggered, 1);
         assert!(m.test_tone_req.load(Ordering::Acquire));
+
         unregister_audio_source(m.id);
-
-        // 4. Diagnostics endpoint returns structured JSON report
-        let diag = http_req(port, "POST", "/api/diagnostics");
-        assert!(diag.starts_with("HTTP/1.1 200 OK"));
-        assert!(diag.contains("\"diagnosis_code\""));
-        assert!(diag.contains("\"buses\""));
-
-        // 5. Window close beacon cleanly shuts down on-demand server -> 0% idle overhead!
-        let close = http_req(port, "POST", "/api/close");
-        assert!(close.contains("\"ok\":true"));
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while tools_panel::is_panel_running() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-        }
-        assert!(
-            !tools_panel::is_panel_running(),
-            "On-demand Tools panel server must shut down cleanly after window closes"
-        );
+        unregister_return_filter(rf.id);
+        assert!(!tools_panel::is_panel_open());
     }
 
     #[test]
@@ -1357,7 +2106,7 @@ mod tests {
         let handle = thread::spawn(move || {
             let mut buf = [0u8; 64];
             if let Ok((n, src)) = server.recv_from(&mut buf) {
-                if let Some((bus, ts)) = pulselink_proto::decode_hello(&buf[..n]) {
+                if let Some((bus, _flags, ts)) = pulselink_proto::decode_hello_with_flags(&buf[..n]) {
                     assert_eq!(bus, 0xFE, "diagnostic probe must use non-intrusive 0xFE bus tag");
                     let pong = pulselink_proto::encode_pong(BUS_GAME, ts);
                     let _ = server.send_to(&pong, src);

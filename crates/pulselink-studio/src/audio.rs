@@ -8,8 +8,9 @@ use pulselink_dsp::{
     MicInputMode,
 };
 use pulselink_proto::{
-    decode_hello, encode_dtx_keepalive, encode_pcm_packet, encode_pong, encode_xor_parity,
-    BUS_CHAT, BUS_GAME, BUS_MIC, HEADER_SIZE, MAX_FRAME_SAMPLES, SAMPLE_RATE,
+    decode_hello_with_flags, encode_dtx_keepalive, encode_pcm_packet, encode_pong,
+    encode_xor_parity, JitterFecReceiver, PacketHeader, BUS_CHAT, BUS_GAME, BUS_MIC, BUS_MUSIC,
+    BUS_RETURN, FLAG_PCM, HEADER_SIZE, HELLO_FLAG_WIFI, MAX_FRAME_SAMPLES, SAMPLE_RATE,
 };
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::mem::size_of;
@@ -263,14 +264,18 @@ pub fn enumerate_audio_apps(state: &SharedState) -> Vec<AudioAppInfo> {
             };
             let key = exe_name.to_lowercase();
 
-            // Cache real .exe icon PNG once per executable
+            // Cache real .exe icon PNG once per executable (bounded to 64 icons -> zero RAM bloat)
             let has_icon = {
                 let mut cache = state.icon_cache.lock().unwrap();
                 if cache.contains_key(&key) {
                     true
-                } else if let Some(png) = extract_exe_icon_png(&exe_path) {
-                    cache.insert(key.clone(), png);
-                    true
+                } else if cache.len() < 64 {
+                    if let Some(png) = extract_exe_icon_png(&exe_path) {
+                        cache.insert(key.clone(), png);
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
@@ -570,8 +575,10 @@ impl CaptureRing {
 struct CaptureWorker {
     stop: Arc<AtomicBool>,
     ring: Arc<Mutex<CaptureRing>>,
+    pid: u32,
+    is_exclude: bool,
     exe_key: String,
-    bus: u8, // BUS_GAME or BUS_CHAT
+    bus: u8, // BUS_GAME, BUS_CHAT, or BUS_MUSIC
     _handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -799,9 +806,15 @@ fn spawn_loopback_worker(
         }
     });
 
+    let (pid_tag, is_exclude) = match kind {
+        LoopbackKind::ExcludePid(p) => (p, true),
+        LoopbackKind::IncludePid(p) => (p, false),
+    };
     CaptureWorker {
         stop,
         ring,
+        pid: pid_tag,
+        is_exclude,
         exe_key,
         bus,
         _handle: Some(handle),
@@ -819,7 +832,7 @@ fn compute_bus_topology(state: &SharedState) -> (BusTopology, String) {
     let cfg = state.config.lock().unwrap().clone();
     let apps = state.apps.lock().unwrap().clone();
 
-    let mut has_chat_app = false;
+    let mut has_split_bus = false;
     let mut blocked_pids: Vec<u32> = Vec::new();
     let mut blocked_names: Vec<String> = Vec::new();
     let mut routed: Vec<(u32, String, u8)> = Vec::new();
@@ -833,9 +846,15 @@ fn compute_bus_topology(state: &SharedState) -> (BusTopology, String) {
                 blocked_pids.extend(app.pids.iter().copied());
             }
             AppRoute::Chat => {
-                has_chat_app = true;
+                has_split_bus = true;
                 for &pid in &app.pids {
                     routed.push((pid, key.clone(), BUS_CHAT));
+                }
+            }
+            AppRoute::Music => {
+                has_split_bus = true;
+                for &pid in &app.pids {
+                    routed.push((pid, key.clone(), BUS_MUSIC));
                 }
             }
             AppRoute::Game => {
@@ -855,8 +874,8 @@ fn compute_bus_topology(state: &SharedState) -> (BusTopology, String) {
             .unwrap_or(false)
     });
 
-    if !has_chat_app && !any_custom_vol && blocked_pids.is_empty() {
-        // Always exclude PulseLinkStudio.exe's own PID so local headphone cues & Mic Test NEVER leak to OBS!
+    if !has_split_bus && !any_custom_vol && blocked_pids.is_empty() {
+        // Always exclude PulseLinkStudio.exe's own PID so local headphone cues, Audio Return & Mic Test NEVER leak to OBS!
         return (
             BusTopology::ExcludeSingleGame(std::process::id()),
             "All Desktop -> Game Bus (Self-Excluded Loopback)".to_string(),
@@ -865,7 +884,7 @@ fn compute_bus_topology(state: &SharedState) -> (BusTopology, String) {
 
     routed.sort_by_key(|x| x.0);
     let desc = format!(
-        "3-Bus Per-App Router ({} active streams, {} private)",
+        "4-Bus Per-App Router ({} active streams, {} private)",
         routed.len(),
         blocked_names.len()
     );
@@ -884,13 +903,18 @@ fn poll_obs_hello_and_reply_pong(
     sock: &UdpSocket,
     bus_id: u8,
     peer: &mut Option<(SocketAddr, Instant)>,
+    state: &SharedState,
 ) {
     let mut rx = [0u8; 32];
     while let Ok((n, src)) = sock.recv_from(&mut rx) {
-        if let Some((req_bus, ts_us)) = decode_hello(&rx[..n]) {
+        if let Some((req_bus, flags, ts_us)) = decode_hello_with_flags(&rx[..n]) {
             // Bus 0xFE = non-intrusive OBS Diagnostics RTT probe; reply PONG without redirecting live audio peer
             if req_bus != 0xFE {
                 *peer = Some((src, Instant::now()));
+                let peer_wifi = (flags & HELLO_FLAG_WIFI) != 0;
+                if peer_wifi && !state.obs_peer_is_wifi.swap(true, Ordering::Relaxed) {
+                    state.bump_config_version();
+                }
             }
             let pong = encode_pong(bus_id, ts_us);
             let _ = sock.send_to(&pong, src);
@@ -930,7 +954,7 @@ fn send_bus_packet_cached(
 }
 
 pub fn start_audio_engine(state: Arc<SharedState>) {
-    // 1. UI-activity-gated App & Mic Scanner (near-0% COM overhead during Sleep-to-Tray!)
+    // 1. UI & OBS-activity-gated App & Mic Scanner (true 0.000% COM overhead in Standby even with custom routes!)
     {
         let st = state.clone();
         thread::spawn(move || {
@@ -938,11 +962,14 @@ pub fn start_audio_engine(state: Arc<SharedState>) {
             let mut last_mic_scan = Instant::now() - Duration::from_secs(10);
             loop {
                 let ui_active = st.is_ui_active();
-                let need_app_scan = initial || ui_active || {
-                    let c = st.config.lock().unwrap();
-                    !c.app_routes.is_empty()
-                        || c.app_volumes_pct.values().any(|&v| (v - 100.0).abs() > 0.2)
-                };
+                let obs_active = st.obs_audio_active.load(Ordering::Relaxed);
+                let need_app_scan = initial
+                    || ui_active
+                    || (obs_active && {
+                        let c = st.config.lock().unwrap();
+                        !c.app_routes.is_empty()
+                            || c.app_volumes_pct.values().any(|&v| (v - 100.0).abs() > 0.2)
+                    });
 
                 if need_app_scan {
                     let apps = enumerate_audio_apps(&st);
@@ -963,7 +990,7 @@ pub fn start_audio_engine(state: Arc<SharedState>) {
         });
     }
 
-    // 2. Game + Chat 2-Bus Per-App Mixer & UDP+FEC Transmitter
+    // 2. Game + Chat + Music 3-Desktop-Bus Per-App Mixer & UDP+FEC Transmitter (0 extra threads!)
     {
         let st = state.clone();
         thread::spawn(move || run_desktop_buses_loop(st));
@@ -981,7 +1008,13 @@ pub fn start_audio_engine(state: Arc<SharedState>) {
         thread::spawn(move || run_cue_player_loop(st));
     }
 
-    // 5. Global Hotkey Watcher (Mic Mute + Camera Privacy) + User-Defined Game Auto-Profile Switcher
+    // 5. Audio Return Receiver (Streaming PC OBS Alerts/TTS -> Gaming PC Headphones, on-demand WASAPI, 0% idle)
+    {
+        let st = state.clone();
+        thread::spawn(move || run_audio_return_loop(st));
+    }
+
+    // 6. Global Hotkey Watcher (Mic Mute + Camera Privacy) + User-Defined Game Auto-Profile Switcher
     {
         let st = state.clone();
         thread::spawn(move || run_hotkey_and_game_watcher(st));
@@ -1219,9 +1252,9 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let _mm = ProAudioGuard::enter();
     let timer = HiResTimer::new();
 
-    let (mut bound_game_port, mut bound_chat_port) = {
+    let (mut bound_game_port, mut bound_chat_port, mut bound_music_port) = {
         let c = state.config.lock().unwrap();
-        (c.game_port, c.chat_port)
+        (c.game_port, c.chat_port, c.music_port)
     };
     let Some(mut game_sock) = bind_udp(bound_game_port) else {
         return;
@@ -1229,9 +1262,13 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let Some(mut chat_sock) = bind_udp(bound_chat_port) else {
         return;
     };
+    let Some(mut music_sock) = bind_udp(bound_music_port) else {
+        return;
+    };
 
     let mut game_peer: Option<(SocketAddr, Instant)> = None;
     let mut chat_peer: Option<(SocketAddr, Instant)> = None;
+    let mut music_peer: Option<(SocketAddr, Instant)> = None;
     let mut last_peer_label = String::new();
 
     let mut workers: Vec<CaptureWorker> = Vec::new();
@@ -1244,12 +1281,16 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let mut cached_eff_ip = String::new();
     let mut cached_game_addr: Option<SocketAddr> = None;
     let mut cached_chat_addr: Option<SocketAddr> = None;
+    let mut cached_music_addr: Option<SocketAddr> = None;
     let mut cached_game_port = bound_game_port;
     let mut cached_chat_port = bound_chat_port;
+    let mut cached_music_port = bound_music_port;
     let mut cached_game_muted = false;
     let mut cached_chat_muted = false;
+    let mut cached_music_muted = false;
     let mut cached_game_pct = 100.0f32;
     let mut cached_chat_pct = 100.0f32;
+    let mut cached_music_pct = 100.0f32;
     let mut cached_fec = false;
     let mut cached_frame_ms = 10u32;
     let mut cached_auto_standby = true;
@@ -1258,13 +1299,17 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
 
     let mut game_seq: u32 = 0;
     let mut chat_seq: u32 = 0;
+    let mut music_seq: u32 = 0;
     let mut game_silent_ms: u32 = 0;
     let mut chat_silent_ms: u32 = 0;
+    let mut music_silent_ms: u32 = 0;
     let mut game_dtx_keepalive_ms: u32 = 0;
     let mut chat_dtx_keepalive_ms: u32 = 0;
+    let mut music_dtx_keepalive_ms: u32 = 0;
 
     let mut game_mix = vec![0.0f32; MAX_FRAME_SAMPLES * 2];
     let mut chat_mix = vec![0.0f32; MAX_FRAME_SAMPLES * 2];
+    let mut music_mix = vec![0.0f32; MAX_FRAME_SAMPLES * 2];
 
     let mut g_pkt = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
     let mut g_prev = Vec::with_capacity(MAX_FRAME_SAMPLES * 4);
@@ -1274,14 +1319,19 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let mut c_prev = Vec::with_capacity(MAX_FRAME_SAMPLES * 4);
     let mut c_fec = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
 
+    let mut m_pkt = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
+    let mut m_prev = Vec::with_capacity(MAX_FRAME_SAMPLES * 4);
+    let mut m_fec = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
+
     let mut next_tick = Instant::now();
     let mut last_hello_poll = Instant::now() - Duration::from_secs(1);
 
     loop {
         if last_hello_poll.elapsed() >= Duration::from_millis(200) {
             last_hello_poll = Instant::now();
-            poll_obs_hello_and_reply_pong(&game_sock, BUS_GAME, &mut game_peer);
-            poll_obs_hello_and_reply_pong(&chat_sock, BUS_CHAT, &mut chat_peer);
+            poll_obs_hello_and_reply_pong(&game_sock, BUS_GAME, &mut game_peer, &state);
+            poll_obs_hello_and_reply_pong(&chat_sock, BUS_CHAT, &mut chat_peer, &state);
+            poll_obs_hello_and_reply_pong(&music_sock, BUS_MUSIC, &mut music_peer, &state);
         }
 
         let cur_ver = state.config_version.load(Ordering::Acquire);
@@ -1289,15 +1339,19 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             cached_ver = cur_ver;
             cached_eff_ip = state.effective_target_ip();
             let link = state.companion.lock().unwrap().detected_link_type.clone();
+            let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
             {
                 let c = state.config.lock().unwrap();
                 cached_game_port = c.game_port;
                 cached_chat_port = c.chat_port;
+                cached_music_port = c.music_port;
                 cached_game_muted = c.game_muted;
                 cached_chat_muted = c.chat_muted;
+                cached_music_muted = c.music_muted;
                 cached_game_pct = c.game_volume_pct;
                 cached_chat_pct = c.chat_volume_pct;
-                cached_fec = c.effective_fec(&link);
+                cached_music_pct = c.music_volume_pct;
+                cached_fec = c.effective_fec(&link, obs_wifi);
                 cached_frame_ms = c.normalized_frame_ms();
                 cached_auto_standby = c.obs_auto_standby;
                 cached_dtx = c.dtx_silence_skip;
@@ -1305,6 +1359,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
             cached_game_addr = parse_target_addr(&cached_eff_ip, cached_game_port);
             cached_chat_addr = parse_target_addr(&cached_eff_ip, cached_chat_port);
+            cached_music_addr = parse_target_addr(&cached_eff_ip, cached_music_port);
         }
 
         if cached_game_port != bound_game_port {
@@ -1319,11 +1374,18 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 bound_chat_port = cached_chat_port;
             }
         }
+        if cached_music_port != bound_music_port {
+            if let Some(s) = bind_udp(cached_music_port) {
+                music_sock = s;
+                bound_music_port = cached_music_port;
+            }
+        }
 
-        let obs_connected = game_peer.is_some() || chat_peer.is_some();
+        let obs_connected = game_peer.is_some() || chat_peer.is_some() || music_peer.is_some();
         state.obs_audio_active.store(obs_connected, Ordering::Relaxed);
 
-        let peer_changed = match game_peer.or(chat_peer) {
+        let any_peer = game_peer.or(chat_peer).or(music_peer);
+        let peer_changed = match any_peer {
             Some((addr, _)) => !last_peer_label.contains(&addr.ip().to_string()) || !last_peer_label.starts_with("OBS Connected"),
             None => {
                 if cached_eff_ip.is_empty() {
@@ -1336,7 +1398,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         };
         if peer_changed {
-            last_peer_label = if let Some((addr, _)) = game_peer.or(chat_peer) {
+            last_peer_label = if let Some((addr, _)) = any_peer {
                 format!("OBS Connected ({})", addr.ip())
             } else if cached_eff_ip.is_empty() {
                 "Searching LAN for OBS…".to_string()
@@ -1361,9 +1423,10 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 active_topo = BusTopology::Idle;
                 SharedState::set_f32(&state.game_peak_bits, 0.0);
                 SharedState::set_f32(&state.chat_peak_bits, 0.0);
+                SharedState::set_f32(&state.music_peak_bits, 0.0);
             }
             let target_mode = if in_standby {
-                "Eco Standby (0.02% CPU — Waiting for OBS)"
+                "Eco Standby (0.00% CPU — Waiting for OBS)"
             } else {
                 "Idle"
             };
@@ -1376,6 +1439,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             next_tick = Instant::now();
             game_silent_ms = 0;
             chat_silent_ms = 0;
+            music_silent_ms = 0;
             continue;
         }
 
@@ -1396,41 +1460,66 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
 
             let app_vols = state.config.lock().unwrap().app_volumes_pct.clone();
             if new_topo != active_topo {
-                for w in workers.drain(..) {
-                    w.stop_now();
-                }
+                // Incremental WASAPI Worker Diff: keep untouched Game/Chat/Music streams alive with ZERO audio glitch!
                 match &new_topo {
-                    BusTopology::Idle => {}
-                    BusTopology::ExcludeSingleGame(pid) => {
-                        workers.push(spawn_loopback_worker(
-                            LoopbackKind::ExcludePid(*pid),
-                            String::new(),
-                            BUS_GAME,
-                            1.0,
-                            state.clone(),
-                        ));
+                    BusTopology::Idle => {
+                        for w in workers.drain(..) {
+                            w.stop_now();
+                        }
                     }
-                    BusTopology::PerAppRouted(items) => {
-                        for (pid, exe_key, bus) in items {
-                            let pct = app_vols.get(exe_key).copied().unwrap_or(100.0);
+                    BusTopology::ExcludeSingleGame(pid) => {
+                        let already = workers.len() == 1
+                            && workers[0].is_exclude
+                            && workers[0].pid == *pid
+                            && workers[0].bus == BUS_GAME;
+                        if !already {
+                            for w in workers.drain(..) {
+                                w.stop_now();
+                            }
                             workers.push(spawn_loopback_worker(
-                                LoopbackKind::IncludePid(*pid),
-                                exe_key.clone(),
-                                *bus,
-                                fader_pct_to_gain(pct),
+                                LoopbackKind::ExcludePid(*pid),
+                                String::new(),
+                                BUS_GAME,
+                                1.0,
                                 state.clone(),
                             ));
                         }
                     }
+                    BusTopology::PerAppRouted(items) => {
+                        let mut kept: Vec<CaptureWorker> = Vec::with_capacity(items.len());
+                        for w in workers.drain(..) {
+                            if !w.is_exclude
+                                && items
+                                    .iter()
+                                    .any(|(pid, _, bus)| *pid == w.pid && *bus == w.bus)
+                            {
+                                kept.push(w);
+                            } else {
+                                w.stop_now();
+                            }
+                        }
+                        for (pid, exe_key, bus) in items {
+                            if !kept.iter().any(|w| w.pid == *pid && w.bus == *bus) {
+                                let pct = app_vols.get(exe_key).copied().unwrap_or(100.0);
+                                kept.push(spawn_loopback_worker(
+                                    LoopbackKind::IncludePid(*pid),
+                                    exe_key.clone(),
+                                    *bus,
+                                    fader_pct_to_gain(pct),
+                                    state.clone(),
+                                ));
+                            }
+                        }
+                        workers = kept;
+                    }
                 }
                 active_topo = new_topo;
-            } else {
-                for w in &workers {
-                    if !w.exe_key.is_empty() {
-                        let pct = app_vols.get(&w.exe_key).copied().unwrap_or(100.0);
-                        if let Ok(mut r) = w.ring.lock() {
-                            r.gain = fader_pct_to_gain(pct);
-                        }
+            }
+            for w in &workers {
+                if !w.exe_key.is_empty() {
+                    let pct = app_vols.get(&w.exe_key).copied().unwrap_or(100.0);
+                    if let Ok(mut r) = w.ring.lock() {
+                        r.gain = fader_pct_to_gain(pct);
                     }
                 }
             }
@@ -1466,18 +1555,30 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             };
             fader_pct_to_gain(cached_chat_pct) * mult
         };
+        let music_gain = if cached_music_muted {
+            0.0
+        } else {
+            fader_pct_to_gain(cached_music_pct) * duck_mult
+        };
 
         let g_slice = &mut game_mix[..frame_stereo];
         g_slice.fill(0.0);
         let mut has_chat_worker = false;
+        let mut has_music_worker = false;
         for w in &workers {
             if w.bus == BUS_CHAT {
                 has_chat_worker = true;
+            } else if w.bus == BUS_MUSIC {
+                has_music_worker = true;
             }
         }
         let c_slice = &mut chat_mix[..frame_stereo];
         if has_chat_worker {
             c_slice.fill(0.0);
+        }
+        let m_slice = &mut music_mix[..frame_stereo];
+        if has_music_worker {
+            m_slice.fill(0.0);
         }
         for w in &workers {
             if let Ok(mut r) = w.ring.lock() {
@@ -1486,10 +1587,10 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                     continue;
                 }
                 let g = r.gain;
-                let dst: &mut [f32] = if w.bus == BUS_CHAT {
-                    &mut c_slice[..]
-                } else {
-                    &mut g_slice[..]
+                let dst: &mut [f32] = match w.bus {
+                    BUS_CHAT => &mut c_slice[..],
+                    BUS_MUSIC => &mut m_slice[..],
+                    _ => &mut g_slice[..],
                 };
                 let (s1, s2) = r.samples.as_slices();
                 let n1 = avail.min(s1.len());
@@ -1611,6 +1712,204 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         } else {
             SharedState::set_f32(&state.chat_peak_bits, 0.0);
         }
+
+        // Transmit Music / VOD Bus (48204) ONLY if apps are routed to Music OR OBS Music source is connected!
+        if has_music_worker || music_peer.is_some() {
+            if !has_music_worker {
+                m_slice.fill(0.0);
+            }
+            let mut m_peak = 0.0f32;
+            for s in m_slice.iter_mut() {
+                let v = (*s * music_gain).clamp(-1.0, 1.0);
+                *s = v;
+                if v.abs() > m_peak {
+                    m_peak = v.abs();
+                }
+            }
+            SharedState::set_f32(&state.music_peak_bits, m_peak);
+
+            if m_peak > 1e-4 {
+                music_silent_ms = 0;
+                music_dtx_keepalive_ms = 0;
+            } else {
+                music_silent_ms = music_silent_ms.saturating_add(cached_frame_ms);
+            }
+
+            if cached_dtx && music_silent_ms >= 2000 {
+                music_dtx_keepalive_ms = music_dtx_keepalive_ms.saturating_add(cached_frame_ms);
+                if music_dtx_keepalive_ms >= 500 {
+                    music_dtx_keepalive_ms = 0;
+                    let dtx = encode_dtx_keepalive(BUS_MUSIC, 2, music_seq);
+                    let _ =
+                        send_bus_packet_cached(&music_sock, &dtx, cached_music_addr, music_peer);
+                    m_prev.clear();
+                }
+            } else {
+                encode_pcm_packet(BUS_MUSIC, 2, music_seq, m_slice, &mut m_pkt);
+                if send_bus_packet_cached(&music_sock, &m_pkt, cached_music_addr, music_peer) {
+                    state.music_packets_sent.fetch_add(1, Ordering::Relaxed);
+                }
+                if cached_fec {
+                    if (music_seq & 1) == 0 {
+                        m_prev.clear();
+                        m_prev.extend_from_slice(&m_pkt[HEADER_SIZE..]);
+                    } else if !m_prev.is_empty() && m_prev.len() == m_pkt.len() - HEADER_SIZE {
+                        encode_xor_parity(
+                            BUS_MUSIC,
+                            2,
+                            music_seq,
+                            &m_prev,
+                            &m_pkt[HEADER_SIZE..],
+                            &mut m_fec,
+                        );
+                        let _ = send_bus_packet_cached(
+                            &music_sock,
+                            &m_fec,
+                            cached_music_addr,
+                            music_peer,
+                        );
+                    }
+                }
+                music_seq = music_seq.wrapping_add(1);
+            }
+        } else {
+            SharedState::set_f32(&state.music_peak_bits, 0.0);
+        }
+    }
+}
+
+/// Zero-idle Audio Return Receiver (UDP 48203): plays OBS Alerts / TTS / Browser Source audio
+/// directly into Gaming PC headphones via on-demand WASAPI render.
+/// - Sleeps in kernel `recv_from` when silent (`0.000%` CPU).
+/// - Opens WASAPI render on first packet, closes cleanly after 2s silence.
+/// - Self-PID exclusion guarantees OBS Alerts NEVER loop back into OBS Game/Chat/Music buses!
+fn run_audio_return_loop(state: Arc<SharedState>) {
+    let _com = ComGuard::new();
+    let _mm = ProAudioGuard::enter();
+
+    let mut bound_port = state.config.lock().unwrap().return_port;
+    let bind_blocking = |port: u16| -> Option<UdpSocket> {
+        let s = UdpSocket::bind(("0.0.0.0", port)).ok()?;
+        let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+        Some(s)
+    };
+    let mut sock = bind_blocking(bound_port);
+    let mut jitter = JitterFecReceiver::new(15);
+    let mut player: Option<LocalMicMonitor> = None;
+    let mut last_audio_at = Instant::now() - Duration::from_secs(10);
+    let mut latest_seq: u32 = 0;
+
+    let mut rx_buf = [0u8; 4096];
+    let mut pcm_scratch = Vec::<u8>::with_capacity(4096);
+    let mut stereo_f32 = Vec::<f32>::with_capacity(MAX_FRAME_SAMPLES * 2);
+
+    let mut cached_ver = 0u64;
+    let mut cached_enabled = true;
+    let mut cached_muted = false;
+    let mut cached_vol_pct = 85.0f32;
+    let mut cached_port = bound_port;
+
+    loop {
+        let cur_ver = state.config_version.load(Ordering::Acquire);
+        if cur_ver != cached_ver {
+            cached_ver = cur_ver;
+            let c = state.config.lock().unwrap();
+            cached_enabled = c.return_enabled;
+            cached_muted = c.return_muted;
+            cached_vol_pct = c.return_volume_pct;
+            cached_port = c.return_port;
+        }
+        if cached_port != bound_port || sock.is_none() {
+            bound_port = cached_port;
+            sock = bind_blocking(bound_port);
+            if sock.is_none() {
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+        }
+
+        // Release WASAPI render endpoint after 2s silence -> 0.000% idle CPU
+        if player.is_some() && last_audio_at.elapsed() >= Duration::from_secs(2) {
+            player = None;
+            jitter.reset();
+            state.return_active.store(false, Ordering::Relaxed);
+            SharedState::set_f32(&state.return_peak_bits, 0.0);
+        }
+
+        let Some(ref s) = sock else {
+            continue;
+        };
+
+        match s.recv_from(&mut rx_buf) {
+            Ok((n, src)) if n >= HEADER_SIZE => {
+                if let Some((_req_bus, _flags, ts_us)) = decode_hello_with_flags(&rx_buf[..n]) {
+                    let pong = encode_pong(BUS_RETURN, ts_us);
+                    let _ = s.send_to(&pong, src);
+                    continue;
+                }
+                let Some(hdr) = PacketHeader::decode(&rx_buf[..n]) else {
+                    continue;
+                };
+                if hdr.bus_id != BUS_RETURN {
+                    continue;
+                }
+                if !cached_enabled {
+                    continue;
+                }
+
+                let payload = &rx_buf[HEADER_SIZE..n];
+                if hdr.flags == FLAG_PCM {
+                    latest_seq = hdr.seq;
+                    state.return_packets_recv.fetch_add(1, Ordering::Relaxed);
+                    state.return_active.store(true, Ordering::Relaxed);
+                    last_audio_at = Instant::now();
+                }
+                jitter.push_packet(hdr, payload);
+
+                while let Some(ch) = jitter.pop_frame_into(latest_seq, &mut pcm_scratch) {
+                    let gain = if cached_muted {
+                        0.0
+                    } else {
+                        fader_pct_to_gain(cached_vol_pct)
+                    };
+                    stereo_f32.clear();
+                    let mut peak = 0.0f32;
+                    if ch == 1 {
+                        for pair in pcm_scratch.chunks_exact(2) {
+                            let v = (i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0
+                                * gain)
+                                .clamp(-1.0, 1.0);
+                            if v.abs() > peak {
+                                peak = v.abs();
+                            }
+                            stereo_f32.push(v);
+                            stereo_f32.push(v);
+                        }
+                    } else {
+                        for pair in pcm_scratch.chunks_exact(2) {
+                            let v = (i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0
+                                * gain)
+                                .clamp(-1.0, 1.0);
+                            if v.abs() > peak {
+                                peak = v.abs();
+                            }
+                            stereo_f32.push(v);
+                        }
+                    }
+                    SharedState::set_f32(&state.return_peak_bits, peak);
+
+                    if gain > 0.0 && !stereo_f32.is_empty() {
+                        if player.is_none() {
+                            player = LocalMicMonitor::open();
+                        }
+                        if let Some(ref mon) = player {
+                            let _ = mon.write_stereo(&stereo_f32);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1638,6 +1937,27 @@ impl LocalMicMonitor {
                 render,
                 buf_frames,
             })
+        }
+    }
+
+    fn write_stereo(&self, stereo: &[f32]) -> usize {
+        unsafe {
+            let Ok(pad) = self.client.GetCurrentPadding() else {
+                return 0;
+            };
+            let avail = self.buf_frames.saturating_sub(pad) as usize;
+            let req_frames = stereo.len() / 2;
+            let to_write = req_frames.min(avail);
+            if to_write == 0 {
+                return 0;
+            }
+            if let Ok(ptr) = self.render.GetBuffer(to_write as u32) {
+                let dst = std::slice::from_raw_parts_mut(ptr as *mut f32, to_write * 2);
+                dst.copy_from_slice(&stereo[..to_write * 2]);
+                let _ = self.render.ReleaseBuffer(to_write as u32, 0);
+                return to_write;
+            }
+            0
         }
     }
 
@@ -1694,7 +2014,7 @@ fn run_mic_loop(state: Arc<SharedState>) {
     let mut prev_ptt_down = false;
 
     loop {
-        poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer);
+        poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state);
 
         let streaming = state.streaming.load(Ordering::Relaxed);
         let mic_test = state.mic_test_enabled.load(Ordering::Relaxed);
@@ -1903,7 +2223,7 @@ fn run_mic_loop(state: Arc<SharedState>) {
             {
                 if last_mic_hello.elapsed() >= Duration::from_millis(200) {
                     last_mic_hello = Instant::now();
-                    poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer);
+                    poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state);
                 }
 
                 let want_mon = state.mic_test_enabled.load(Ordering::Relaxed);
@@ -1918,13 +2238,14 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     cached_ver = cur_ver;
                     let eff_ip = state.effective_target_ip();
                     let link = state.companion.lock().unwrap().detected_link_type.clone();
+                    let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
                     {
                         let c = state.config.lock().unwrap();
                         cached_dev = c.mic_device_id.clone();
                         cached_mic_port = c.mic_port;
                         cached_mic_muted = c.mic_muted;
                         cached_mic_pct = c.mic_volume_pct;
-                        cached_fec = c.effective_fec(&link);
+                        cached_fec = c.effective_fec(&link, obs_wifi);
                         cached_frame_ms = c.normalized_frame_ms();
                         cached_auto_standby = c.obs_auto_standby;
                         cached_dtx = c.dtx_silence_skip;

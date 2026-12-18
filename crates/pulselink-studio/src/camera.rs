@@ -79,6 +79,12 @@ impl CameraHub {
         self.obs_viewers.load(Ordering::Relaxed)
     }
 
+    /// Lock-free latest published camera frame sequence number (for Wi-Fi latest-frame drop).
+    #[inline]
+    pub fn latest_seq(&self) -> u64 {
+        self.seq.load(Ordering::Relaxed)
+    }
+
     pub fn wake(&self) {
         let _g = self.wake_mu.lock().unwrap();
         self.wake_cv.notify_all();

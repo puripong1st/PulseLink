@@ -24,14 +24,21 @@ pub const MAX_FRAME_SAMPLES: usize = 960; // 20.0 ms @ 48 kHz
 pub const BUS_GAME: u8 = 0;
 pub const BUS_CHAT: u8 = 1;
 pub const BUS_MIC: u8 = 2;
+pub const BUS_MUSIC: u8 = 3;
+pub const BUS_RETURN: u8 = 4;
 
 pub const FLAG_PCM: u8 = 0;
 pub const FLAG_XOR_PARITY: u8 = 1;
 pub const FLAG_DTX_SILENCE: u8 = 2;
 
+/// Optional flags in byte 5 of `PLKH` hello packets (backward-compatible with v2.0.x where byte 5 == 0).
+pub const HELLO_FLAG_WIFI: u8 = 1 << 0;
+
 pub const DEFAULT_GAME_PORT: u16 = 48200;
 pub const DEFAULT_CHAT_PORT: u16 = 48201;
 pub const DEFAULT_MIC_PORT: u16 = 48202;
+pub const DEFAULT_RETURN_PORT: u16 = 48203;
+pub const DEFAULT_MUSIC_PORT: u16 = 48204;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 48209;
 pub const DEFAULT_WEB_PORT: u16 = 48280;
 
@@ -97,20 +104,33 @@ pub fn encode_dtx_keepalive(bus_id: u8, channels: u8, seq: u32) -> [u8; HEADER_S
 /// 16-byte OBS -> Sender heartbeat with sender-monotonic timestamp (us) for RTT calculation.
 #[inline]
 pub fn encode_hello(bus_id: u8, client_ts_us: u64) -> [u8; HELLO_SIZE] {
+    encode_hello_with_flags(bus_id, 0, client_ts_us)
+}
+
+/// 16-byte OBS -> Sender heartbeat with optional link-capability flags (e.g. `HELLO_FLAG_WIFI`).
+#[inline]
+pub fn encode_hello_with_flags(bus_id: u8, flags: u8, client_ts_us: u64) -> [u8; HELLO_SIZE] {
     let mut out = [0u8; HELLO_SIZE];
     out[0..4].copy_from_slice(&MAGIC_HELLO);
     out[4] = bus_id;
+    out[5] = flags;
     out[8..16].copy_from_slice(&client_ts_us.to_le_bytes());
     out
 }
 
 #[inline]
 pub fn decode_hello(buf: &[u8]) -> Option<(u8, u64)> {
+    let (bus, _flags, ts) = decode_hello_with_flags(buf)?;
+    Some((bus, ts))
+}
+
+#[inline]
+pub fn decode_hello_with_flags(buf: &[u8]) -> Option<(u8, u8, u64)> {
     if buf.len() < HELLO_SIZE || buf[0..4] != MAGIC_HELLO {
         return None;
     }
     let ts = u64::from_le_bytes(buf[8..16].try_into().ok()?);
-    Some((buf[4], ts))
+    Some((buf[4], buf[5], ts))
 }
 
 /// 16-byte Sender -> OBS pong echoing the OBS timestamp for RTT measurement.
@@ -132,7 +152,9 @@ pub fn decode_pong(buf: &[u8]) -> Option<(u8, u64)> {
     Some((buf[4], ts))
 }
 
-/// LAN Auto-Discovery UDP beacon payload: `PLKD|<role>|<hostname>|<game_port>|<chat_port>|<mic_port>|<web_port>`
+/// LAN Auto-Discovery UDP beacon payload:
+/// `PLKD|<role>|<hostname>|<game_port>|<chat_port>|<mic_port>|<web_port>`
+/// Extended v2.1+ payload appends `|<music_port>|<return_port>|<link_type>` (backward-compatible).
 pub fn encode_discovery_beacon(
     role: &str,
     hostname: &str,
@@ -141,7 +163,35 @@ pub fn encode_discovery_beacon(
     mic_port: u16,
     web_port: u16,
 ) -> Vec<u8> {
-    format!("PLKD|{role}|{hostname}|{game_port}|{chat_port}|{mic_port}|{web_port}").into_bytes()
+    encode_discovery_beacon_v2(
+        role,
+        hostname,
+        game_port,
+        chat_port,
+        mic_port,
+        web_port,
+        DEFAULT_MUSIC_PORT,
+        DEFAULT_RETURN_PORT,
+        "unknown",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn encode_discovery_beacon_v2(
+    role: &str,
+    hostname: &str,
+    game_port: u16,
+    chat_port: u16,
+    mic_port: u16,
+    web_port: u16,
+    music_port: u16,
+    return_port: u16,
+    link_type: &str,
+) -> Vec<u8> {
+    format!(
+        "PLKD|{role}|{hostname}|{game_port}|{chat_port}|{mic_port}|{web_port}|{music_port}|{return_port}|{link_type}"
+    )
+    .into_bytes()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +202,9 @@ pub struct DiscoveryBeacon {
     pub chat_port: u16,
     pub mic_port: u16,
     pub web_port: u16,
+    pub music_port: u16,
+    pub return_port: u16,
+    pub link_type: String,
 }
 
 pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
@@ -169,6 +222,15 @@ pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
     let chat_port = p.next()?.parse().ok()?;
     let mic_port = p.next()?.parse().ok()?;
     let web_port = p.next()?.parse().ok()?;
+    let music_port = p
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_MUSIC_PORT);
+    let return_port = p
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_RETURN_PORT);
+    let link_type = p.next().unwrap_or("unknown").to_string();
     Some(DiscoveryBeacon {
         role,
         hostname,
@@ -176,6 +238,9 @@ pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
         chat_port,
         mic_port,
         web_port,
+        music_port,
+        return_port,
+        link_type,
     })
 }
 
@@ -526,15 +591,42 @@ mod tests {
     fn test_hello_pong_and_discovery() {
         let h = encode_hello(BUS_MIC, 123_456_789);
         assert_eq!(decode_hello(&h), Some((BUS_MIC, 123_456_789)));
-        let p = encode_pong(BUS_MIC, 123_456_789);
-        assert_eq!(decode_pong(&p), Some((BUS_MIC, 123_456_789)));
+        let hw = encode_hello_with_flags(BUS_MUSIC, HELLO_FLAG_WIFI, 999_888);
+        assert_eq!(
+            decode_hello_with_flags(&hw),
+            Some((BUS_MUSIC, HELLO_FLAG_WIFI, 999_888))
+        );
+        let p = encode_pong(BUS_RETURN, 123_456_789);
+        assert_eq!(decode_pong(&p), Some((BUS_RETURN, 123_456_789)));
 
-        let b = encode_discovery_beacon("sender", "GAMING-PC", 48200, 48201, 48202, 48280);
+        // Legacy v2.0.x 7-field beacon remains backward-compatible
+        let legacy = b"PLKD|sender|OLD-PC|48200|48201|48202|48280";
+        let dl = decode_discovery_beacon(legacy).unwrap();
+        assert_eq!(dl.hostname, "OLD-PC");
+        assert_eq!(dl.music_port, DEFAULT_MUSIC_PORT);
+        assert_eq!(dl.return_port, DEFAULT_RETURN_PORT);
+        assert_eq!(dl.link_type, "unknown");
+
+        // v2.1.0 10-field beacon carries Music/Return ports and Wi-Fi/LAN link type
+        let b = encode_discovery_beacon_v2(
+            "sender",
+            "GAMING-PC",
+            48200,
+            48201,
+            48202,
+            48280,
+            48204,
+            48203,
+            "lan",
+        );
         let d = decode_discovery_beacon(&b).unwrap();
         assert_eq!(d.role, "sender");
         assert_eq!(d.hostname, "GAMING-PC");
         assert_eq!(d.game_port, 48200);
         assert_eq!(d.web_port, 48280);
+        assert_eq!(d.music_port, 48204);
+        assert_eq!(d.return_port, 48203);
+        assert_eq!(d.link_type, "lan");
     }
 
     #[test]

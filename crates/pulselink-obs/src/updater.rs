@@ -71,6 +71,7 @@ pub fn get_update_status() -> ObsUpdateStatus {
         .unwrap_or_default()
 }
 
+#[allow(dead_code)]
 pub fn is_update_busy() -> bool {
     status_slot()
         .lock()

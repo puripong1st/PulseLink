@@ -1,6 +1,7 @@
 use pulselink_dsp::{AutoDuckConfig, CueKind, MicDspConfig, MicInputMode};
 use pulselink_proto::{
-    DEFAULT_CHAT_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT, DEFAULT_WEB_PORT,
+    DEFAULT_CHAT_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT, DEFAULT_MUSIC_PORT,
+    DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -17,6 +18,7 @@ pub const GITHUB_REPO: &str = "puripong1st/PulseLink";
 pub enum AppRoute {
     Game,
     Chat,
+    Music,
     Private,
 }
 
@@ -27,6 +29,8 @@ pub struct QuickProfile {
     pub name_en: String,
     pub game_volume_pct: f32,
     pub chat_volume_pct: f32,
+    #[serde(default = "default_100")]
+    pub music_volume_pct: f32,
     pub mic_volume_pct: f32,
     pub app_routes: HashMap<String, AppRoute>,
     pub app_volumes_pct: HashMap<String, f32>,
@@ -122,6 +126,18 @@ impl Default for CameraConfig {
 fn default_true() -> bool {
     true
 }
+fn default_100() -> f32 {
+    100.0
+}
+fn default_85() -> f32 {
+    85.0
+}
+fn default_music_port() -> u16 {
+    DEFAULT_MUSIC_PORT
+}
+fn default_return_port() -> u16 {
+    DEFAULT_RETURN_PORT
+}
 fn default_cue_vol() -> f32 {
     45.0
 }
@@ -156,7 +172,11 @@ pub struct StudioConfig {
     pub target_ip: String, // "auto" or explicit IPv4
     pub game_port: u16,
     pub chat_port: u16,
+    #[serde(default = "default_music_port")]
+    pub music_port: u16,
     pub mic_port: u16,
+    #[serde(default = "default_return_port")]
+    pub return_port: u16,
     pub web_port: u16,
     pub fec_enabled: bool,
     #[serde(default = "default_net_mode")]
@@ -164,16 +184,26 @@ pub struct StudioConfig {
     #[serde(default = "default_frame_ms")]
     pub frame_ms: u32, // 5 | 10 | 20 (default 10 ms matches WASAPI & RNNoise!)
     #[serde(default = "default_true")]
-    pub obs_auto_standby: bool, // Sleep at ~0.02% CPU when OBS is closed; wake <10ms on PLKH
+    pub obs_auto_standby: bool, // Sleep at ~0.00% CPU when OBS is closed; wake <10ms on PLKH
     #[serde(default = "default_true")]
     pub dtx_silence_skip: bool, // Drop redundant silent PCM after 2s digital silence
     pub auto_start: bool,
     pub game_muted: bool,
     pub chat_muted: bool,
+    #[serde(default)]
+    pub music_muted: bool,
     pub mic_muted: bool,
+    #[serde(default = "default_true")]
+    pub return_enabled: bool,
+    #[serde(default)]
+    pub return_muted: bool,
     pub game_volume_pct: f32,
     pub chat_volume_pct: f32,
+    #[serde(default = "default_100")]
+    pub music_volume_pct: f32,
     pub mic_volume_pct: f32,
+    #[serde(default = "default_85")]
+    pub return_volume_pct: f32,
     pub app_routes: HashMap<String, AppRoute>,
     pub app_volumes_pct: HashMap<String, f32>,
     pub mic_device_id: String,
@@ -217,6 +247,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             name_en: "Competitive FPS".to_string(),
             game_volume_pct: 100.0,
             chat_volume_pct: 100.0,
+            music_volume_pct: 80.0,
             mic_volume_pct: 100.0,
             app_routes: HashMap::new(),
             app_volumes_pct: HashMap::new(),
@@ -229,6 +260,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             name_en: "Just Chatting".to_string(),
             game_volume_pct: 100.0,
             chat_volume_pct: 100.0,
+            music_volume_pct: 100.0,
             mic_volume_pct: 100.0,
             app_routes: HashMap::new(),
             app_volumes_pct: HashMap::new(),
@@ -241,6 +273,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             name_en: "Chill & Music".to_string(),
             game_volume_pct: 85.0,
             chat_volume_pct: 100.0,
+            music_volume_pct: 100.0,
             mic_volume_pct: 100.0,
             app_routes: HashMap::new(),
             app_volumes_pct: HashMap::new(),
@@ -261,7 +294,9 @@ impl Default for StudioConfig {
             target_ip: "auto".to_string(),
             game_port: DEFAULT_GAME_PORT,
             chat_port: DEFAULT_CHAT_PORT,
+            music_port: DEFAULT_MUSIC_PORT,
             mic_port: DEFAULT_MIC_PORT,
+            return_port: DEFAULT_RETURN_PORT,
             web_port: DEFAULT_WEB_PORT,
             fec_enabled: true,
             network_mode: default_net_mode(),
@@ -271,10 +306,15 @@ impl Default for StudioConfig {
             auto_start: true,
             game_muted: false,
             chat_muted: false,
+            music_muted: false,
             mic_muted: false,
+            return_enabled: true,
+            return_muted: false,
             game_volume_pct: active.game_volume_pct,
             chat_volume_pct: active.chat_volume_pct,
+            music_volume_pct: active.music_volume_pct,
             mic_volume_pct: active.mic_volume_pct,
+            return_volume_pct: 85.0,
             app_routes: active.app_routes,
             app_volumes_pct: active.app_volumes_pct,
             mic_device_id: String::new(),
@@ -327,15 +367,21 @@ impl StudioConfig {
         }
     }
 
-    pub fn effective_fec(&self, detected_link: &str) -> bool {
+    /// Asymmetric-aware Auto-FEC: enables XOR-2 FEC whenever EITHER Gaming PC or Streaming OBS PC is on Wi-Fi!
+    pub fn effective_fec(&self, detected_link: &str, obs_is_wifi: bool) -> bool {
         match self.network_mode.as_str() {
             "lan" => false,
             "wifi" => true,
-            "auto" => match detected_link {
-                "lan" => false,
-                "wifi" => true,
-                _ => self.fec_enabled,
-            },
+            "auto" => {
+                if obs_is_wifi {
+                    return true;
+                }
+                match detected_link {
+                    "lan" => false,
+                    "wifi" => true,
+                    _ => self.fec_enabled,
+                }
+            }
             _ => self.fec_enabled,
         }
     }
@@ -354,6 +400,7 @@ impl StudioConfig {
         self.active_profile = p.id;
         self.game_volume_pct = p.game_volume_pct;
         self.chat_volume_pct = p.chat_volume_pct;
+        self.music_volume_pct = p.music_volume_pct;
         self.mic_volume_pct = p.mic_volume_pct;
         self.app_routes = p.app_routes;
         self.app_volumes_pct = p.app_volumes_pct;
@@ -367,6 +414,7 @@ impl StudioConfig {
         if let Some(p) = self.profiles.iter_mut().find(|p| p.id == self.active_profile) {
             p.game_volume_pct = self.game_volume_pct;
             p.chat_volume_pct = self.chat_volume_pct;
+            p.music_volume_pct = self.music_volume_pct;
             p.mic_volume_pct = self.mic_volume_pct;
             p.app_routes = self.app_routes.clone();
             p.app_volumes_pct = self.app_volumes_pct.clone();
@@ -394,6 +442,7 @@ impl StudioConfig {
             name_en: label.to_string(),
             game_volume_pct: self.game_volume_pct,
             chat_volume_pct: self.chat_volume_pct,
+            music_volume_pct: self.music_volume_pct,
             mic_volume_pct: self.mic_volume_pct,
             app_routes: self.app_routes.clone(),
             app_volumes_pct: self.app_volumes_pct.clone(),
@@ -575,13 +624,20 @@ pub struct SharedState {
     pub cam_privacy_vk_atomic: AtomicU32,
     pub has_game_rules_atomic: AtomicBool,
     pub obs_audio_active: AtomicBool,
+    pub obs_peer_is_wifi: AtomicBool,
     pub mic_gate_open: AtomicBool,
     pub game_packets_sent: AtomicU64,
     pub chat_packets_sent: AtomicU64,
+    pub music_packets_sent: AtomicU64,
     pub mic_packets_sent: AtomicU64,
+    pub return_packets_recv: AtomicU64,
+    pub return_active: AtomicBool,
+    pub cam_dropped_frames: AtomicU64,
     pub game_peak_bits: AtomicU32,
     pub chat_peak_bits: AtomicU32,
+    pub music_peak_bits: AtomicU32,
     pub mic_peak_bits: AtomicU32,
+    pub return_peak_bits: AtomicU32,
     pub mic_input_db_bits: AtomicU32,
     pub mic_comp_gr_bits: AtomicU32,
     pub duck_gain_bits: AtomicU32,
@@ -620,13 +676,20 @@ impl SharedState {
             cam_privacy_vk_atomic: AtomicU32::new(cam_vk),
             has_game_rules_atomic: AtomicBool::new(has_rules),
             obs_audio_active: AtomicBool::new(false),
+            obs_peer_is_wifi: AtomicBool::new(false),
             mic_gate_open: AtomicBool::new(false),
             game_packets_sent: AtomicU64::new(0),
             chat_packets_sent: AtomicU64::new(0),
+            music_packets_sent: AtomicU64::new(0),
             mic_packets_sent: AtomicU64::new(0),
+            return_packets_recv: AtomicU64::new(0),
+            return_active: AtomicBool::new(false),
+            cam_dropped_frames: AtomicU64::new(0),
             game_peak_bits: AtomicU32::new(0),
             chat_peak_bits: AtomicU32::new(0),
+            music_peak_bits: AtomicU32::new(0),
             mic_peak_bits: AtomicU32::new(0),
+            return_peak_bits: AtomicU32::new(0),
             mic_input_db_bits: AtomicU32::new((-60.0f32).to_bits()),
             mic_comp_gr_bits: AtomicU32::new(0),
             duck_gain_bits: AtomicU32::new(1.0f32.to_bits()),
@@ -718,5 +781,42 @@ impl SharedState {
     #[inline]
     pub fn get_f32(slot: &AtomicU32) -> f32 {
         f32::from_bits(slot.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_asymmetric_auto_fec_and_v20_backward_compat() {
+        let mut cfg = StudioConfig::default();
+        cfg.network_mode = "auto".to_string();
+        // Gaming PC on LAN, OBS PC on LAN -> FEC OFF (eco)
+        assert!(!cfg.effective_fec("lan", false));
+        // Gaming PC on LAN, OBS PC on Wi-Fi 6 -> FEC ON automatically!
+        assert!(cfg.effective_fec("lan", true));
+        // Gaming PC on Wi-Fi, OBS PC on LAN -> FEC ON
+        assert!(cfg.effective_fec("wifi", false));
+        // Explicit LAN override -> FEC OFF
+        cfg.network_mode = "lan".to_string();
+        assert!(!cfg.effective_fec("wifi", true));
+
+        // Ensure a v2.0.2 JSON config without music_port / return_port deserializes cleanly with defaults
+        let v20_json = serde_json::to_string(&StudioConfig::default()).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&v20_json).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("music_port");
+        obj.remove("return_port");
+        obj.remove("music_muted");
+        obj.remove("return_enabled");
+        obj.remove("return_muted");
+        obj.remove("music_volume_pct");
+        obj.remove("return_volume_pct");
+        let parsed: StudioConfig = serde_json::from_value(v).expect("v2.0.2 config backward compat");
+        assert_eq!(parsed.music_port, DEFAULT_MUSIC_PORT);
+        assert_eq!(parsed.return_port, DEFAULT_RETURN_PORT);
+        assert!(parsed.return_enabled);
+        assert!((parsed.return_volume_pct - 85.0).abs() < 0.01);
     }
 }

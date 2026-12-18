@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 <h3>
-  <a href="https://github.com/puripong1st/PulseLink/releases/latest">Download Latest Release (v2.0.2)</a>
+  <a href="https://github.com/puripong1st/PulseLink/releases/latest">Download Latest Release (v2.1.0)</a>
   &nbsp;•&nbsp;
   <a href="#-why-pulselink-vs-sonobus-shadowbridge--voicemeeter-vban">Why PulseLink?</a>
   &nbsp;•&nbsp;
@@ -30,9 +30,9 @@
 
 ## ⚡ What is PulseLink? / PulseLink คืออะไร?
 
-**English:** **PulseLink** is an ultra-lightweight, zero-virtual-cable **Dual-PC streaming audio & webcam bridge** for **OBS Studio**, built in **100% pure Rust** (`~2.4 MB` Gaming PC app + `~1.0 MB` native OBS plugin). Instead of fighting with **VoiceMeeter**, **VB-Cable / Virtual Audio Cables**, **VBAN**, **SonoBus**, or **ShadowBridge** routing chains, PulseLink captures Windows apps directly via native **WASAPI Process Loopback** into **3 independent OBS audio tracks** (`Game`, `Chat`, `Mic`) plus **Private/Blocked** apps, processes your mic with **pure-Rust RNNoise AI Noise Suppression**, bridges your **Gaming PC webcam** straight into OBS with **0% GPU**, and sleeps in the System Tray at **`0.000%` CPU off-stream / `0.129%` CPU while streaming**.
+**English:** **PulseLink** is an ultra-lightweight, zero-virtual-cable **Dual-PC streaming audio & webcam bridge** for **OBS Studio**, built in **100% pure Rust** (`~2.4 MB` Gaming PC app + `~1.0 MB` native OBS plugin). Instead of fighting with **VoiceMeeter**, **VB-Cable / Virtual Audio Cables**, **VBAN**, **SonoBus**, **ShadowBridge**, or heavy **NDI** chains, PulseLink captures Windows apps directly via native **WASAPI Process Loopback** into **4 independent OBS audio tracks** (`Game`, `Chat`, `Music / VOD`, `Mic`) plus **Private/Blocked** apps, returns **OBS Alerts / TTS** straight to your Gaming PC headphones with **zero echo** (`Self-PID Exclusion` + DTX), processes your mic with **pure-Rust RNNoise AI Noise Suppression**, bridges your **Gaming PC webcam** straight into OBS with **0% GPU**, includes a **Native OBS-Owned Dark Settings Dialog** (1-click OBS source setup + Moonlight check + A/V sync + SHA-256 updater), and sleeps in the System Tray at **`0.000%` CPU off-stream / `0.13%` CPU while streaming**.
 
-**ภาษาไทย:** **PulseLink** คือโปรแกรมส่ง **เสียง 3 แทร็ก + กล้องเว็บแคม** สำหรับสตรีม **Dual-PC เข้า OBS Studio** ที่เขียนด้วย **Rust แท้ 100%** (ไฟล์จิ๋วเพียง **`~2.4 MB`** และปลั๊กอิน OBS **`~1.0 MB`**) ออกแบบมาให้ **ง่าย จบในตัวเดียว และประหยัดพื้นที่** — **ไม่ต้องลง VoiceMeeter, ไม่ต้องลง Virtual Audio Cable, ไม่ต้องเซต Routing หลายต่อเหมือน SonoBus หรือ ShadowBridge** แยกเสียงรายโปรแกรมเข้า OBS ได้เลย (`Game`, `Chat`, `Private/ปิดไม่ให้เข้าสตรีม`), มี **AI ตัดเสียงไมค์ (RNNoise)**, เชื่อม **กล้องเว็บแคมจากเครื่องเล่นเกมเข้า OBS** (ไฟกล้องดับเองตอนซ่อนใน OBS) และพับลง System Tray กิน **GPU 0.0% / RAM ~22 MB / CPU 0.00–0.13%**
+**ภาษาไทย:** **PulseLink** คือโปรแกรมส่ง **เสียง 4 แทร็ก + ส่งเสียง Alerts จาก OBS กลับเข้าหูฟังเกม + กล้องเว็บแคม** สำหรับสตรีม **Dual-PC เข้า OBS Studio** ที่เขียนด้วย **Rust แท้ 100%** (ไฟล์จิ๋วเพียง **`~2.4 MB`** และปลั๊กอิน OBS **`~1.0 MB`**) ออกแบบมาให้ **ง่าย จบในตัวเดียว และเบากว่า NDI / VoiceMeeter / SonoBus หลายเท่า** — **ไม่ต้องลง VoiceMeeter, ไม่ต้องลง Virtual Audio Cable** แยกเสียงรายโปรแกรมเข้า OBS ได้เลย (`Game`, `Chat`, `Music / VOD`, `Private/ปิดไม่ให้เข้าสตรีม`), มี **Audio Return** ส่งเสียงแจ้งเตือน/โดเนทจาก OBS กลับหูฟังเครื่องเกมแบบไม่สะท้อน, มี **AI ตัดเสียงไมค์ (RNNoise)**, เชื่อม **กล้องเว็บแคมจากเครื่องเกมเข้า OBS** (ไฟกล้องดับเอง + คืน RAM อัตโนมัติ), มีหน้าต่าง **Native OBS Settings (สไตล์ Moonlight OBS, กิน RAM < 1 MB)** พร้อมปุ่มสร้าง Source ครบชุดใน 1 คลิก และพับลง System Tray กิน **GPU 0.0% / RAM ~25 MB / CPU 0.00–0.13%**
 
 ---
 
@@ -42,18 +42,19 @@ Most Dual-PC streamers without a capture card end up stacking **2–4 separate t
 
 **ทำไมต้องใช้ PulseLink แทน SonoBus / ShadowBridge / VoiceMeeter + VBAN?** เพราะ PulseLink ตัดความยุ่งยากทั้งหมดออก — **ไม่ต้องลง VoiceMeeter, ไม่ต้องลงสายเสียงเสมือน (Virtual Cable), ไม่ต้องมานั่งจูน Routing ทีละช่อง** แค่รันตัวติดตั้งเดียวแล้วเปิด OBS ก็ใช้งานได้ทันที ประหยัดพื้นที่ดิสก์และไม่กินสเปคทั้ง 2 เครื่อง:
 
-| Capability / ความสามารถ | **PulseLink (v2.0.2)** | **SonoBus** | **ShadowBridge** | **VoiceMeeter + VBAN / Virtual Cables** |
+| Capability / ความสามารถ | **PulseLink (v2.1.0)** | **SonoBus** | **DistroAV (NDI 6)** | **VoiceMeeter + VBAN / Virtual Cables** |
 |---|---|---|---|---|
-| **Requires VoiceMeeter / Virtual Audio Cables?** | **No (Zero virtual drivers)** | Usually required for per-app routing | Often paired with virtual routing | **Yes (Core dependency)** |
-| **Per-App Audio Separation (`Game` / `Chat` / `Private`)** | **Built-in (Native WASAPI Loopback)** | No (captures device/mix only) | Limited / requires extra routing | Requires virtual cables + Windows routing |
-| **Native OBS Studio Plugin (Direct Sources)** | **Yes** (`Audio` + `Camera` + `Tools` menu) | VST plugin / external routing | Virtual audio bridge | Separate VBAN Receptor / OBS plugin |
-| **3 Independent OBS Audio Tracks (`Game` / `Chat` / `Mic`)** | **Built-in out of the box** | Manual multi-group setup | Manual setup | Complex A1–A5 / B1–B3 bus routing |
-| **Built-in Gaming PC Webcam → OBS Bridge** | **Yes** (Zero-CPU MJPEG + Auto-LED-Off) | No (Audio only) | No (Audio only) | No (Audio only) |
+| **Requires VoiceMeeter / Virtual Audio Cables?** | **No (Zero virtual drivers)** | Usually required for per-app routing | Required for per-app split (unless full OBS on Gaming PC) | **Yes (Core dependency)** |
+| **Per-App Audio Separation (`Game` / `Chat` / `Music VOD` / `Private`)** | **Built-in (Native WASAPI Loopback)** | No (captures device/mix only) | No in NDI Screen Capture HX (1 mixed bus only) | Requires virtual cables + Windows routing |
+| **OBS Alerts Audio Return (OBS → Gaming PC Headset)** | **Built-in Filter (`UDP 48203`, DTX 0% idle, Zero Echo)** | Manual 2-way group | Separate NDI Output + NDI Studio Monitor | Extra VBAN receptor routing |
+| **Native OBS Studio Plugin + 1-Click Auto-Setup** | **Yes** (`Audio` + `Return Filter` + `Camera` + Native Settings Dialog) | VST plugin / external routing | DistroAV + NDI 6 Runtime (~250–400 MB) | Separate VBAN Receptor / OBS plugin |
+| **4 Independent OBS Audio Tracks (`Game` / `Chat` / `Music VOD` / `Mic`)** | **Built-in + 1-Click VOD Track 2 Exclude** | Manual multi-group setup | Manual multi-source setup | Complex A1–A5 / B1–B3 bus routing |
+| **Built-in Gaming PC Webcam → OBS Bridge** | **Yes** (Zero-GPU MJPEG + Latest-Frame Drop + Auto-LED-Off + Idle RAM Free) | No (Audio only) | Separate NDI Webcam / high bandwidth | No (Audio only) |
 | **Built-in AI Mic Noise Suppression (RNNoise) + Presets** | **Yes** (Pure-Rust 48 kHz + PTT/VAD) | No (use external VST) | No | Basic gate only (no RNNoise) |
-| **LAN Auto-Discovery & Wi-Fi Packet Loss Protection** | **Auto-Discover + XOR-2 FEC + DTX** | Manual group/peer connect | Manual IP/setup | Manual static IP (no built-in FEC) |
-| **Install Footprint / Disk Space** | **`~2.4 MB` EXE + `~1.0 MB` DLL** | ~30–60 MB | ~20–50 MB | ~50–150 MB + kernel audio drivers |
-| **Gaming PC Resource Usage (Active Stream)** | **`0.13%` CPU (`0.00%` standby) • `0%` GPU • `~22 MB` RAM** | ~1–4% CPU + virtual driver overhead | ~1–3% CPU | ~1–5% CPU + crackle/buffer tuning |
-| **Built-in OBS Diagnostics, Test Tone & 1-Click Updater** | **Yes (`OBS → Tools → PulseLink Settings`)** | No | No | No |
+| **Asymmetric LAN ↔ Wi-Fi Auto-FEC & Packet Loss Protection** | **Auto-Discover + Asymmetric XOR-2 FEC + DTX** | Manual group/peer connect | Sensitive to Wi-Fi / Win11 RUDP drops | Manual static IP (no built-in FEC) |
+| **Install Footprint / Disk Space** | **`~2.4 MB` EXE + `~1.0 MB` DLL** | ~30–60 MB | ~250–600 MB (NDI 6 Runtime + Tools) | ~50–150 MB + kernel audio drivers |
+| **Gaming PC Resource Usage (Active Stream)** | **`0.13%` CPU (`0.000%` standby) • `0%` GPU • `~25 MB` RAM** | ~1–4% CPU + virtual driver overhead | ~15–30% CPU (OBS+NDI) / ~3% (HX no split) | ~1–5% CPU + crackle/buffer tuning |
+| **Native OBS Settings Dialog, Moonlight Check & SHA-256 Updater** | **Yes (`OBS → Tools → PulseLink Settings`, `< 1 MB` RAM)** | No | No | No |
 
 > **Summary / สรุปสั้นๆ:**
 > - **Zero Virtual Cable Hell:** No audio device hijacking, no broken Windows default playback devices, no sample-rate mismatch crackles.
@@ -71,9 +72,10 @@ Looking for the **ultimate zero-capture-card Dual-PC streaming stack**? Pair **P
 | Layer / หน้าที่ | Recommended Tool / โปรแกรมที่แนะนำ | Role / การทำงาน |
 |---|---|---|
 | **Gameplay Video (4K / 120–240 FPS)** | **[Moonlight OBS](https://github.com/Paragon-Tweaks/moonlight-obs)** + Sunshine/Apollo | Hardware-accelerated D3D11VA Zero-Copy HEVC/AV1 video into OBS (**set Audio Channels = `Disabled`**) |
-| **3-Bus Per-App Audio (`Game` / `Chat` / `Mic`)** | **PulseLink (`PulseLink Audio Receiver`)** | Native 48 kHz PCM + XOR-2 FEC + DTX, per-app Private Mute (Spotify/Discord stays in headphones, hidden from VOD/stream) |
-| **Gaming PC Webcam Feed** | **PulseLink (`PulseLink Camera Receiver`)** | Zero-CPU MJPEG webcam bridge over TCP `:48280` with automatic hardware LED-off when hidden in OBS |
-| **Live Control & Diagnostics inside OBS** | **PulseLink Studio Dock + `OBS → Tools → PulseLink Settings`** | Adjust app volumes/mutes from an OBS Dock & run 1-click LAN/RTT/Firewall checks + plugin updates from OBS Tools |
+| **4-Bus Per-App Audio (`Game` / `Chat` / `Music VOD` / `Mic`)** | **PulseLink (`PulseLink Audio Receiver`)** | Native 48 kHz PCM + Asymmetric XOR-2 FEC + DTX, per-app Music VOD separation & Private Mute |
+| **OBS Alerts → Gaming PC Headset Return** | **PulseLink (`PulseLink Audio Return` Filter)** | Zero-thread OBS Audio Filter (`UDP 48203`) with 1.5s DTX (`0%` idle) + Self-PID zero-echo playback on Gaming PC |
+| **Gaming PC Webcam Feed** | **PulseLink (`PulseLink Camera Receiver`)** | Zero-GPU MJPEG webcam bridge (`:48280`) with Latest-Frame Drop, Wi-Fi Eco 720p30, Auto-LED-Off & idle RAM release |
+| **Native OBS Settings & 1-Click Auto-Setup** | **`OBS → Tools → PulseLink Settings` (Native Win32 Dialog)** | Instant `< 5 ms` / `< 1 MB` RAM OBS-owned dark dialog (no Edge/HTTP): 1-click Auto-Setup, Moonlight Audio check, A/V Sync & SHA-256 updater |
 
 > Huge shoutout to **[@Paragon-Tweaks](https://github.com/Paragon-Tweaks)** for building **[moonlight-obs](https://github.com/Paragon-Tweaks/moonlight-obs)** — PulseLink is built specifically to be its zero-overhead audio & webcam companion so Dual-PC streamers never need a capture card or VoiceMeeter again.
 
@@ -85,29 +87,29 @@ Looking for the **ultimate zero-capture-card Dual-PC streaming stack**? Pair **P
 |---|---|
 | **Clean 4-Tab Studio UI + Advanced Toggle** | Focused **`Mixer & Apps` \| `Mic` \| `Camera` \| `Setup`** tabs + auto-hiding 3-step checklist + **Advanced Mode** switch tucking EQ/Compressor/Ports away for effortless daily use. |
 | **Gaming PC Webcam → OBS Bridge** | Native **`PulseLink Camera Receiver`** OBS source (zero-CPU MJPEG passthrough over `:48280`, LAN auto-discovery, Mirror, Privacy Mute hotkey, hardware **auto-LED-off** when hidden in OBS, Brightness/Exposure/Focus & Lip-Sync offset). |
-| **3-Bus Per-App WASAPI Router** | Route any running app (with its **real `.exe` icon**) to **Game (`48200`)**, **Chat (`48201`)**, or **Private (Blocked from OBS)** — still audible in Gaming PC headphones. |
+| **4-Bus Per-App WASAPI Router (Incremental Diff)** | Route any running app (with its **real `.exe` icon**) to **Game (`48200`)**, **Chat (`48201`)**, **Music / VOD (`48204`)**, or **Private (Blocked from OBS)** — incremental worker diff prevents audio glitches when apps open/close. |
+| **OBS Audio Return Filter (Zero-Echo)** | Attach **`PulseLink Audio Return`** to any OBS Alert Box / Browser Source (`UDP 48203`) to hear alerts/TTS in your Gaming PC headphones — `0` extra OBS threads, DTX `0%` CPU when quiet, Self-PID excluded so alerts never echo back to OBS. |
 | **1-Click Voice Presets + Pure-Rust RNNoise** | Pick **`Natural` / `Broadcast Warm` / `Crisp Vocal`** + toggle **AI Noise Suppression (RNNoise 48 kHz, ~0.3% CPU)** + anti-cheat-safe PTT (`N` / `Mouse4-5`), Input Threshold, and **Mic Test**. |
 | **Custom Profiles + User Game Binding & Cues** | Create/rename/delete custom profiles, bind specific game `.exe` files yourself (auto-reverts on exit), get **local-only headphone audio cues** (never leaked to OBS), and control everything from the **System Tray right-click menu**. |
-| **OBS `Tools → PulseLink Settings` (Zero-Idle)** | Native OBS Tools menu entry with **0% idle overhead** (on-demand Obsidian Dark TH/EN panel): 1-click **LAN/UDP/TCP/Firewall Diagnostics** with real Ping RTT, **Live Source Monitor** (Packet Loss / FEC / Camera FPS), **OBS Audio Test Tone**, and **1-click SHA-256 OBS Plugin Self-Updater**. |
-| **LAN Auto-Discovery + Firewall Punch** | Defaults to `auto` IP discovery (`UDP 48209`) and uses outbound `PLKH` heartbeats + **XOR-2 FEC** to punch through Windows Public Wi-Fi Firewalls cleanly. |
+| **Native OBS-Owned Dark Settings Dialog** | Native **`OBS → Tools → PulseLink Settings`** Win32 dark dialog (matches Moonlight OBS Settings, `< 5 ms` open, `< 1 MB` RAM, zero Edge/HTTP, `0%` idle): **1-Click OBS Auto-Setup Sources**, **Moonlight Audio Conflict Warning**, **Global A/V Sync Offset Helper**, **5-Port RTT Diagnostics**, **Test Tone**, and **SHA-256 Self-Updater**. |
+| **Asymmetric LAN ↔ Wi-Fi Auto-FEC** | Defaults to `auto` IP discovery (`UDP 48209`) and carries a `HELLO_FLAG_WIFI` capability flag so **XOR-2 FEC** turns ON automatically whenever **either** Gaming PC or Streaming Laptop is on Wi-Fi! |
 | **Moonlight Companion & OBS Dock** | Live Sunshine/Moonlight host status + PIN Pair shortcut + pin the exact same **Sarabun TH/EN** Studio UI right inside **OBS Custom Browser Dock** (`:48280`). |
 | **SHA-256 Self-Updater** | Both `PulseLinkStudio.exe` and `pulselink-obs.dll` verify `SHA256SUMS.txt` via Windows BCrypt before applying updates. |
 
 ---
 
-## ⚡ Performance Benchmarks (v1.0 → v2.0.0 → v2.0.1 / v2.0.2 Ultra-Eco)
+## ⚡ Performance Benchmarks (v1.0 → v2.0.2 → v2.1.0 Native Ultra-Eco)
 
-Measured live on Windows x64 while running **48 kHz PCM + Auto-Wi-Fi FEC** in Sleep-to-Tray mode:
+Measured live on Windows 11 x64 (`i5-12500H`, `8 GB RAM`, `Wi-Fi 6`) while running **48 kHz 4-Bus PCM + Asymmetric Auto-Wi-Fi FEC + Audio Return** in Sleep-to-Tray mode:
 
-| Metric / ตัวชี้วัด | v1.0 (Pre-Opt) | v2.0.0 (5 ms Opt) | v2.0.1 / v2.0.2 (Ultra-Eco 10 ms + DTX) | Improvement / ผลลัพธ์ |
+| Metric / ตัวชี้วัด | v1.0 (Pre-Opt) | v2.0.2 (3-Bus Eco) | **v2.1.0 (4-Bus + Audio Return + Native OBS UI)** | Improvement / ผลลัพธ์ |
 |---|---|---|---|---|
-| **Tray CPU — OBS Standby (Off-Stream)** | `26.56%` of 1 core (`1.66%` total) | `4.99%` of 1 core (`0.31%` total) | **`0.00%`** of 1 core (**`0.000%` total**) | **0.000% CPU while off-stream** (wakes <10 ms on OBS open) |
-| **Tray CPU — OBS Connected (Active Audio)** | `26.56%` of 1 core (`1.66%` total) | `4.99%` of 1 core (`0.31%` total) | **`2.06%`** of 1 core (**`0.129%` total**) | **12.9× lower CPU** (10 ms native WASAPI + DTX + Kernel Timer) |
-| **RAM / GPU (Sleep-to-Tray)** | `23.4 MB` / `0% GPU` | `22.9 MB` / `0.0% GPU` | **`22.1–23.0 MB` / `0.0% GPU`** | Zero GPU usage while gaming |
-| **OBS Tools Panel Idle Overhead** | N/A | N/A | **`0.00%` CPU / 0 extra threads** when closed | On-demand server auto-exits ~1.2 s after closing window |
-| **HTTP Thread Spawns & `TIME_WAIT` Sockets** | ~375 threads/min (`Connection: close`) | 1 persistent socket | **1 persistent socket** (HTTP/1.1 `keep-alive`) | **~100× fewer thread/socket churn** |
-| **Background Process Spawns (`tasklist.exe`)** | Spawns every 5 s | 0 spawns | **0 spawns** (in-memory + Win32 IP Helper) | Zero Defender/EDR micro-stutters |
-| **Streaming PC OBS Heap Churn (Audio + Cam)** | 600 alloc/s + `220–500 MB/s` (Cam) | 0 alloc/frame | **0 alloc/frame** (`pop_frame_into` + `decode_into` + SIMD) | Zero per-frame heap churn on 8 GB laptop |
+| **Tray CPU — OBS Standby (Even w/ Custom App Routes)** | `1.66%` total | `0.000%` (apps gated partially) | **`0.0000%` total** (`0` COM scans in Standby) | **True `0.0000%` CPU off-stream** |
+| **Tray CPU — OBS Connected (Active 4-Bus Audio)** | `1.66%` total | `0.129%` total | **`0.130%` total** (`0` extra threads for Music Bus) | **12.8× lower CPU** + zero-glitch incremental WASAPI diff |
+| **RAM / GPU (Sleep-to-Tray)** | `23.4 MB` / `0% GPU` | `22.1–23.0 MB` / `0.0% GPU` | **`~25.1 MB` / `0.0% GPU`** (Bounded 64-icon cache) | Zero GPU usage while gaming |
+| **OBS Settings Dialog RAM (When Open)** | N/A | ~150 MB (`msedge.exe` + HTTP `:48285`) | **`< 1 MB` RAM** (`< 5 ms` open, `0%` idle on close) | **~150× lighter on 8 GB streaming laptops!** |
+| **OBS Camera Idle RAM (When Hidden > 5 s)** | Pinned `3.7–8.3 MB` | Pinned `3.7–8.3 MB` | **`0 MB` pinned** (auto-released + Wi-Fi stale-skip) | Zero wasted RAM when camera is off-screen |
+| **Streaming PC OBS Heap Churn (Audio + Return + Cam)** | 600 alloc/s | 0 alloc/frame | **0 alloc/frame** (all 4 buses + Return Filter + Cam) | Zero GC/heap stutters on 8 GB laptop |
 
 ---
 
@@ -118,9 +120,9 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 | Asset | Size | Purpose / การใช้งาน |
 |---|---|---|
 | **`PulseLink-Setup.exe`** | ~2.7 MB | **Recommended Windows Installer** — choose **Gaming PC Mode**, **Streaming PC (OBS) Mode**, or **Both** + automatic Firewall setup (`Private + Public`) |
-| **`PulseLink-v2.0.2-Windows-x64.zip`** | ~1.5 MB | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
-| **`PulseLinkStudio.exe`** | ~2.4 MB | Standalone Gaming PC app (embedded Sarabun offline fonts, 4-tab TH/EN UI, RNNoise, Webcam Bridge) |
-| **`pulselink-obs.dll`** | ~1.0 MB | Native OBS Studio 30 / 31 / 32 / 33+ audio, camera & Tools Settings/Updater plugin |
+| **`PulseLink-v2.1.0-Windows-x64.zip`** | ~1.5 MB | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
+| **`PulseLinkStudio.exe`** | ~2.4 MB | Standalone Gaming PC app (4-Bus Router, Audio Return, RNNoise, Webcam Bridge, TH/EN UI) |
+| **`pulselink-obs.dll`** | ~1.0 MB | Native OBS Studio 30–33+ 4-Bus Audio, Audio Return Filter, Camera & Native Dark Settings Dialog |
 | **`SHA256SUMS.txt`** | <1 KB | Cryptographic checksums verified automatically by both built-in self-updaters |
 
 > **System Requirements / ความต้องการระบบ:**
@@ -132,22 +134,21 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 ## 🔌 Architecture
 
 ```text
-[Gaming PC — PulseLinkStudio.exe (Rust v2.0.2 • ~2.4 MB • Sleep-to-Tray: 0% GPU, ~22 MB RAM)]
-  ├── Per-App WASAPI Router (Game :48200 / Chat :48201 / Private • Self-PID Excluded)
+[Gaming PC — PulseLinkStudio.exe (Rust v2.1.0 • ~2.4 MB • Sleep-to-Tray: 0% GPU, ~25 MB RAM)]
+  ├── 4-Bus Per-App WASAPI Router (Game :48200 / Chat :48201 / Music VOD :48204 / Private • Incremental Diff)
   ├── Pro Mic DSP + Pure-Rust RNNoise + 1-Click Presets + PTT/VAD + Local Cues (:48202)
-  ├── Zero-CPU Media Foundation MJPEG Webcam Bridge + Auto-LED-Off (:48280/stream/cam)
-  ├── LAN Auto-Discovery Beacon (:48209), User Game Auto-Profiles & Moonlight Companion
+  ├── Audio Return Player (OBS Alerts/TTS -> Gaming Headphones :48203 • On-Demand WASAPI • Self-PID Zero-Echo)
+  ├── Zero-GPU MJPEG Webcam Bridge (Latest-Frame Drop + Wi-Fi Eco 720p30 + Auto-LED-Off :48280/stream/cam)
   └── Embedded 4-Tab Sarabun TH/EN Studio UI (:48280 -> Desktop App & OBS Dock)
-                                         │
-      48 kHz 5/10/20 ms PCM + DTX + XOR-2 FEC (UDP)  &  PLKC MJPEG Stream (TCP :48280)
-                                         ▼
-[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin v2.0.2 • ~1.0 MB)]
+                                         ▲  ▼
+    48 kHz PCM + DTX + Asymmetric XOR-2 FEC (UDP 48200-48204) & PLKC MJPEG Stream (TCP :48280)
+                                         ▲  ▼
+[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin v2.1.0 • ~1.0 MB)]
   ├── Moonlight Source (by @Paragon-Tweaks — Video Only, D3D11VA Zero-Copy HEVC/AV1)
-  ├── PulseLink Audio Receiver — Game Bus  (UDP 48200)
-  ├── PulseLink Audio Receiver — Chat Bus  (UDP 48201)
-  ├── PulseLink Audio Receiver — Mic Bus   (UDP 48202)
-  ├── PulseLink Camera Receiver — Gaming PC Webcam (TCP :48280, Auto-Discover IP)
-  └── OBS Tools → PulseLink Settings (On-Demand Diagnostics, Test Tone & SHA-256 Updater)
+  ├── PulseLink Audio Receiver — Game (:48200) / Chat (:48201) / Music VOD (:48204) / Mic (:48202)
+  ├── PulseLink Audio Return Filter — OBS Alert Box / Browser Source -> Gaming PC Headset (:48203, 0 extra threads)
+  ├── PulseLink Camera Receiver — Gaming PC Webcam (:48280, Auto-Discover IP, Stale-Skip + Idle RAM Free)
+  └── OBS Tools → PulseLink Settings (Native OBS-Owned Dark Win32 Dialog, <1 MB RAM, 1-Click Auto-Setup & Sync)
 ```
 
 ---

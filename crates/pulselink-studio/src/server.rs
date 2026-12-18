@@ -46,16 +46,23 @@ struct StateResponse {
     mic_gate_open: bool,
     capture_mode: String,
     obs_peer: String,
+    obs_peer_is_wifi: bool,
     effective_target_ip: String,
     effective_fec: bool,
     auto_profile_game: String,
     last_error: String,
     game_packets: u64,
     chat_packets: u64,
+    music_packets: u64,
     mic_packets: u64,
+    return_packets: u64,
+    return_active: bool,
+    cam_dropped_frames: u64,
     game_peak: f32,
     chat_peak: f32,
+    music_peak: f32,
     mic_peak: f32,
+    return_peak: f32,
     mic_input_db: f32,
     mic_comp_gr_db: f32,
     duck_gain: f32,
@@ -131,7 +138,9 @@ struct ConfigPatch {
     target_ip: Option<String>,
     game_port: Option<u16>,
     chat_port: Option<u16>,
+    music_port: Option<u16>,
     mic_port: Option<u16>,
+    return_port: Option<u16>,
     fec_enabled: Option<bool>,
     network_mode: Option<String>,
     frame_ms: Option<u32>,
@@ -140,10 +149,15 @@ struct ConfigPatch {
     auto_start: Option<bool>,
     game_muted: Option<bool>,
     chat_muted: Option<bool>,
+    music_muted: Option<bool>,
     mic_muted: Option<bool>,
+    return_enabled: Option<bool>,
+    return_muted: Option<bool>,
     game_volume_pct: Option<f32>,
     chat_volume_pct: Option<f32>,
+    music_volume_pct: Option<f32>,
     mic_volume_pct: Option<f32>,
+    return_volume_pct: Option<f32>,
     mic_device_id: Option<String>,
     mic_mute_hotkey_vk: Option<u32>,
     mic_mute_hotkey_label: Option<String>,
@@ -254,7 +268,8 @@ fn url_decode_simple(s: &str) -> String {
 
 fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    // Tighter write timeout (1.2s) + latest-frame drop prevents TCP bufferbloat lag on Wi-Fi 6!
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
 
     let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselink-cam\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     if stream.write_all(hdr.as_bytes()).is_err() {
@@ -269,6 +284,12 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
 
     loop {
         if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(500)) {
+            // Wi-Fi Congestion Latest-Frame Drop: if a newer frame is already published, skip stale one!
+            if hub.latest_seq() > frame.seq && !frame.privacy_muted {
+                last_seq = frame.seq;
+                state.cam_dropped_frames.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             last_seq = frame.seq;
             let mut flags = 0u8;
             if frame.privacy_muted {
@@ -451,7 +472,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let eff_ip = state.effective_target_ip();
                 let comp = state.companion.lock().unwrap().clone();
                 let cfg_clone = state.config.lock().unwrap().clone();
-                let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type);
+                let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
+                let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type, obs_wifi);
                 let resp = StateResponse {
                     version: APP_VERSION.to_string(),
                     streaming: state.streaming.load(Ordering::Relaxed),
@@ -459,16 +481,23 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     mic_gate_open: state.mic_gate_open.load(Ordering::Relaxed),
                     capture_mode: state.capture_mode_text.lock().unwrap().clone(),
                     obs_peer: state.obs_peer_text.lock().unwrap().clone(),
+                    obs_peer_is_wifi: obs_wifi,
                     effective_target_ip: eff_ip,
                     effective_fec: eff_fec,
                     auto_profile_game: state.auto_profile_game.lock().unwrap().clone(),
                     last_error: state.last_error.lock().unwrap().clone(),
                     game_packets: state.game_packets_sent.load(Ordering::Relaxed),
                     chat_packets: state.chat_packets_sent.load(Ordering::Relaxed),
+                    music_packets: state.music_packets_sent.load(Ordering::Relaxed),
                     mic_packets: state.mic_packets_sent.load(Ordering::Relaxed),
+                    return_packets: state.return_packets_recv.load(Ordering::Relaxed),
+                    return_active: state.return_active.load(Ordering::Relaxed),
+                    cam_dropped_frames: state.cam_dropped_frames.load(Ordering::Relaxed),
                     game_peak: SharedState::get_f32(&state.game_peak_bits),
                     chat_peak: SharedState::get_f32(&state.chat_peak_bits),
+                    music_peak: SharedState::get_f32(&state.music_peak_bits),
                     mic_peak: SharedState::get_f32(&state.mic_peak_bits),
+                    return_peak: SharedState::get_f32(&state.return_peak_bits),
                     mic_input_db: SharedState::get_f32(&state.mic_input_db_bits),
                     mic_comp_gr_db: SharedState::get_f32(&state.mic_comp_gr_bits),
                     duck_gain: SharedState::get_f32(&state.duck_gain_bits),
@@ -528,7 +557,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.target_ip { cfg.target_ip = v; }
                         if let Some(v) = p.game_port { cfg.game_port = v; }
                         if let Some(v) = p.chat_port { cfg.chat_port = v; }
+                        if let Some(v) = p.music_port { cfg.music_port = v; }
                         if let Some(v) = p.mic_port { cfg.mic_port = v; }
+                        if let Some(v) = p.return_port { cfg.return_port = v; }
                         if let Some(v) = p.fec_enabled { cfg.fec_enabled = v; }
                         if let Some(v) = p.network_mode { cfg.network_mode = v; }
                         if let Some(v) = p.frame_ms { cfg.frame_ms = v; }
@@ -537,6 +568,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.auto_start { cfg.auto_start = v; }
                         if let Some(v) = p.game_muted { cfg.game_muted = v; }
                         if let Some(v) = p.chat_muted { cfg.chat_muted = v; }
+                        if let Some(v) = p.music_muted { cfg.music_muted = v; }
+                        if let Some(v) = p.return_enabled { cfg.return_enabled = v; }
+                        if let Some(v) = p.return_muted { cfg.return_muted = v; }
                         if let Some(v) = p.mic_muted {
                             if v != cfg.mic_muted {
                                 cue_to_play = Some(if v { CueKind::MicMuted } else { CueKind::MicUnmuted });
@@ -545,7 +579,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         }
                         if let Some(v) = p.game_volume_pct { cfg.game_volume_pct = v.clamp(0.0, 200.0); }
                         if let Some(v) = p.chat_volume_pct { cfg.chat_volume_pct = v.clamp(0.0, 200.0); }
+                        if let Some(v) = p.music_volume_pct { cfg.music_volume_pct = v.clamp(0.0, 200.0); }
                         if let Some(v) = p.mic_volume_pct { cfg.mic_volume_pct = v.clamp(0.0, 200.0); }
+                        if let Some(v) = p.return_volume_pct { cfg.return_volume_pct = v.clamp(0.0, 200.0); }
                         if let Some(v) = p.mic_device_id { cfg.mic_device_id = v; }
                         if let Some(v) = p.mic_mute_hotkey_vk { cfg.mic_mute_hotkey_vk = v; }
                         if let Some(v) = p.mic_mute_hotkey_label { cfg.mic_mute_hotkey_label = v; }

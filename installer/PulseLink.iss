@@ -1,5 +1,5 @@
 #define MyAppName "PulseLink"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "puripong1st"
 #define MyAppURL "https://github.com/puripong1st/PulseLink"
 
@@ -34,7 +34,7 @@ Name: "both"; Description: "Full Suite (Both Gaming PC App & OBS Studio Plugin)"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "gaming"; Description: "PulseLink Studio (Gaming PC 3-Bus Per-App & Mic Sender)"; Types: gaming both custom
+Name: "gaming"; Description: "PulseLink Studio (Gaming PC 4-Bus Per-App, Audio Return & Mic Sender)"; Types: gaming both custom
 Name: "streaming"; Description: "PulseLink OBS Plugin (pulselink-obs.dll for OBS Studio 30-33+)"; Types: streaming both custom
 Name: "firewall"; Description: "Configure Windows Firewall Rules (Private & Public LAN)"; Types: gaming streaming both custom
 
@@ -59,7 +59,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLink UDP Audio"""; Components: firewall; Flags: runhidden
-Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLink UDP Audio"" dir=in action=allow protocol=UDP localport=48200-48202,48209 profile=any"; Components: firewall; Flags: runhidden
+Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLink UDP Audio"" dir=in action=allow protocol=UDP localport=48200-48204,48209 profile=any"; Components: firewall; Flags: runhidden
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLink Studio Dock"""; Components: gaming and firewall; Flags: runhidden
 Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLink Studio Dock"" dir=in action=allow protocol=TCP localport=48280 profile=any"; Components: gaming and firewall; Flags: runhidden
 Filename: "{app}\PulseLinkStudio.exe"; Description: "Launch PulseLink Studio now"; Components: gaming; Flags: nowait postinstall skipifsilent

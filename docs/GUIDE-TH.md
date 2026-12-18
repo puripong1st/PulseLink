@@ -9,9 +9,11 @@
 | ช่องสัญญาณ | โปรแกรมที่ใช้ | พอร์ต | รายละเอียด |
 |---|---|---|---|
 | **ภาพเกม 1080p60 HEVC** | **Moonlight OBS** | `47998–48010` | ส่งเฉพาะ **ภาพ** ผ่าน GPU NVENC → ถอดรหัส Zero-Copy ใน OBS |
-| **Game Bus (เสียงเกมหลัก)** | **PulseLink** | `UDP 48200` | เสียงเกมและแอปที่ตั้งเป็น `Game` (สเตอริโอ 48 kHz 5 ms PCM) |
+| **Game Bus (เสียงเกมหลัก)** | **PulseLink** | `UDP 48200` | เสียงเกมและแอปที่ตั้งเป็น `Game` (สเตอริโอ 48 kHz PCM + DTX) |
 | **Chat Bus (เสียงคุย/Discord)** | **PulseLink** | `UDP 48201` | เสียงแอปที่ตั้งเป็น `Chat` เช่น Discord แยกปรับเบา/ปิดใน OBS อิสระ |
-| **Mic Bus (ไมค์คอมเล่นเกม)** | **PulseLink** | `UDP 48202` | เสียงไมค์ผ่าน DSP ใน Rust (PTT/Threshold/HPF/EQ/Comp/Limiter) |
+| **Music / VOD Bus (เสียงเพลง)** | **PulseLink** | `UDP 48204` | แยกเสียงเพลง (Spotify/YouTube) ให้คนดูไลฟ์ได้ยินแต่ไม่ติด VOD Track 2 |
+| **Mic Bus (ไมค์คอมเล่นเกม)** | **PulseLink** | `UDP 48202` | เสียงไมค์ผ่าน Pure-Rust RNNoise + DSP (PTT/Threshold/EQ/Comp/Limiter) |
+| **Audio Return (OBS → หูฟังเกม)** | **PulseLink** | `UDP 48203` | ฟิลเตอร์ `PulseLink Audio Return` ส่งเสียง Alert/TTS จาก OBS กลับหูฟังเกมแบบไม่สะท้อน |
 | **ค้นหาเครื่องอัตโนมัติ** | **PulseLink** | `UDP 48209` | หา IP ระหว่างคอมเล่นเกมกับโน้ตบุ๊ก OBS อัตโนมัติในวง LAN |
 | **แผงควบคุมใน OBS Dock + กล้องเว็บแคม** | **PulseLink** | `TCP 48280` | เปิดหน้ามิกเซอร์ใน OBS Dock + ส่งภาพกล้องเว็บแคม MJPEG ไร้ภาระ CPU (`PulseLink Camera Receiver`) |
 
@@ -79,15 +81,9 @@
    - **Color Range**: `Limited (Standard)` · **GPU Hardware Decoding**: ✅ เปิด · **Latency Mode**: `Smooth (Buffered)`
    - **Audio Channels**: เปลี่ยนเป็น **`Disabled (Video Only)`** ← สำคัญมาก! เพื่อไม่ให้เสียงซ้อนกับ PulseLink
 
-### 3.2 เพิ่ม Source เสียงและกล้อง PulseLink ใน OBS
-1. **เพิ่มเสียง:** กด **`+`** ใน Sources → เลือก **`PulseLink Audio Receiver`**:
-   - **`PulseLink Game`**: Audio Bus = `Game Bus (UDP 48200)` · Gaming PC IP = `auto` · Jitter Buffer = `10 ms` (Wi-Fi) / `5 ms` (LAN)
-   - **`PulseLink Chat`** *(ถ้าแยก Discord)*: Audio Bus = `Chat / Voice Bus (UDP 48201)` · Gaming PC IP = `auto`
-   - **`PulseLink Mic`**: Audio Bus = `Gaming PC Mic (UDP 48202)` · Gaming PC IP = `auto`
-2. **เพิ่มกล้องเว็บแคมจากคอมเล่นเกม (ใหม่ใน v2.0!):** กด **`+`** ใน Sources → เลือก **`PulseLink Camera Receiver`**:
-   - ปล่อย **Gaming PC IP = `auto`** และ **Port = `48280`** (จับคู่ IP อัตโนมัติและใช้พอร์ตเดิม ไม่ต้องตั้ง Firewall เพิ่ม)
-   - ปรับเลือกกล้อง ความละเอียด (`720p30` แนะนำสำหรับ Wi-Fi), Mirror, ปุ่ม Privacy Mute และ Lip-Sync ได้จากแท็บ **`กล้อง`** ใน PulseLink Studio
-   - เมื่อปิดตา (ซ่อนซอร์ส) หรือปิด OBS ตัวกล้องฝั่งเครื่องเกมจะปิดตัวเองและ **ไฟ LED กล้องดับอัตโนมัติ** ทันที!
+### 3.2 เพิ่ม Source เสียงและกล้อง PulseLink ใน OBS (1 คลิกอัตโนมัติใน v2.1!)
+1. **วิธีที่ง่ายที่สุด (1-Click Auto-Setup):** เปิด OBS → คลิก **`Tools → PulseLink Settings`** (หน้าต่าง Native Dark Dialog ของ OBS) → กดปุ่ม **`สร้าง Source ครบชุดใน OBS (1 คลิก)`** ระบบจะสร้างช่อง `Game`, `Chat`, `Music / VOD` (ปิด VOD Track 2 ให้อัตโนมัติ), `Mic`, `Webcam` พร้อมเตือนทันทีหากลืมปิดเสียงใน Moonlight Source!
+2. **ฟังเสียงแจ้งเตือน/โดเนทจาก OBS ในหูฟังเครื่องเกม (Audio Return):** คลิกขวาที่ Alert Box / Browser Source ใน OBS → **`Filters`** → กด **`+`** เลือก **`PulseLink Audio Return (to Gaming PC Headphones)`** (ปล่อย IP = `auto`, พอร์ต `48203` — ตอนไม่มีเสียงแจ้งเตือนกิน `0%` CPU และไม่สะท้อนกลับเข้าสตรีม!)
 
 ### 3.3 ติดแผงควบคุม PulseLink ไว้ใน OBS (Custom Browser Dock)
 1. ใน OBS ไปที่ **แถบเครื่องมือ (Docks) → Custom Browser Docks...**
