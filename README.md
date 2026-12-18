@@ -45,6 +45,21 @@
 
 ---
 
+## ⚡ Performance Benchmarks (Before vs After v2.0 Optimization) / ผลวัดประสิทธิภาพก่อน–หลังอัปเดต
+
+Measured live on Windows x64 while actively streaming **48 kHz 5 ms PCM + XOR-2 FEC** in Sleep-to-Tray mode:
+
+| Metric / ตัวชี้วัด | Before (v1.0 / Pre-Opt) | After (v2.0 Optimized) | Improvement / ผลลัพธ์ |
+|---|---|---|---|
+| **Tray Gaming CPU (Active 200 Hz Audio)** | `26.56%` of 1 core (`1.66%` total) | **`4.99%`** of 1 core (**`0.31%` total**) | **5.3× lower CPU** (Kernel High-Res Waitable Timer, 0% `spin_loop`) |
+| **Idle Standby CPU** | — | **`0.52%`** of 1 core (**`0.03%` total**) | Near-zero idle overhead |
+| **RAM / GPU (Sleep-to-Tray)** | `23.4 MB` / `0% GPU` | **`22.9 MB` / `0.0% GPU`** | Zero GPU usage while gaming |
+| **HTTP Thread Spawns & `TIME_WAIT` Sockets** | ~375 threads/min (`Connection: close`) | **1 persistent socket** (HTTP/1.1 `keep-alive` 24/24) | **~100× fewer thread/socket churn** |
+| **Background Process Spawns (`tasklist.exe`)** | Spawns every 5 s | **0 spawns** (in-memory check) | Eliminates Defender/EDR micro-stutters |
+| **Streaming PC OBS Heap Churn (Audio + Cam)** | 600 alloc/s (Audio) + `220–500 MB/s` (Cam) | **0 alloc/frame** (`pop_frame_into` + `decode_into` + SIMD mirror) | Zero per-frame heap churn on 8 GB streaming laptop |
+
+---
+
 ## ⬇️ Download / ดาวน์โหลด
 
 Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/PulseLink/releases/latest)**:
