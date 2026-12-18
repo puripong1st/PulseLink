@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-studio"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 
 [[bin]]
@@ -30,6 +30,7 @@ windows = { version = "0.58", features = [
     "Win32_Media_MediaFoundation",
     "Win32_Media_DirectShow",
     "Win32_Devices_FunctionDiscovery",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinHttp",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",

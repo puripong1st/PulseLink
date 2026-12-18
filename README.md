@@ -45,18 +45,18 @@
 
 ---
 
-## ⚡ Performance Benchmarks (Before vs After v2.0 Optimization) / ผลวัดประสิทธิภาพก่อน–หลังอัปเดต
+## ⚡ Performance Benchmarks (v1.0 → v2.0.0 → v2.0.1 Ultra-Eco) / ผลวัดประสิทธิภาพก่อน–หลังอัปเดต
 
-Measured live on Windows x64 while actively streaming **48 kHz 5 ms PCM + XOR-2 FEC** in Sleep-to-Tray mode:
+Measured live on Windows x64 while running **48 kHz PCM + Auto-Wi-Fi FEC** in Sleep-to-Tray mode:
 
-| Metric / ตัวชี้วัด | Before (v1.0 / Pre-Opt) | After (v2.0 Optimized) | Improvement / ผลลัพธ์ |
-|---|---|---|---|
-| **Tray Gaming CPU (Active 200 Hz Audio)** | `26.56%` of 1 core (`1.66%` total) | **`4.99%`** of 1 core (**`0.31%` total**) | **5.3× lower CPU** (Kernel High-Res Waitable Timer, 0% `spin_loop`) |
-| **Idle Standby CPU** | — | **`0.52%`** of 1 core (**`0.03%` total**) | Near-zero idle overhead |
-| **RAM / GPU (Sleep-to-Tray)** | `23.4 MB` / `0% GPU` | **`22.9 MB` / `0.0% GPU`** | Zero GPU usage while gaming |
-| **HTTP Thread Spawns & `TIME_WAIT` Sockets** | ~375 threads/min (`Connection: close`) | **1 persistent socket** (HTTP/1.1 `keep-alive` 24/24) | **~100× fewer thread/socket churn** |
-| **Background Process Spawns (`tasklist.exe`)** | Spawns every 5 s | **0 spawns** (in-memory check) | Eliminates Defender/EDR micro-stutters |
-| **Streaming PC OBS Heap Churn (Audio + Cam)** | 600 alloc/s (Audio) + `220–500 MB/s` (Cam) | **0 alloc/frame** (`pop_frame_into` + `decode_into` + SIMD mirror) | Zero per-frame heap churn on 8 GB streaming laptop |
+| Metric / ตัวชี้วัด | v1.0 (Pre-Opt) | v2.0.0 (5 ms Opt) | v2.0.1 (Ultra-Eco 10 ms + DTX) | Improvement / ผลลัพธ์ |
+|---|---|---|---|---|
+| **Tray CPU — OBS Standby (Off-Stream)** | `26.56%` of 1 core (`1.66%` total) | `4.99%` of 1 core (`0.31%` total) | **`0.00%`** of 1 core (**`0.000%` total**) | **0.000% CPU while off-stream** (wakes <10 ms on OBS open) |
+| **Tray CPU — OBS Connected (Active Audio)** | `26.56%` of 1 core (`1.66%` total) | `4.99%` of 1 core (`0.31%` total) | **`2.06%`** of 1 core (**`0.129%` total**) | **12.9× lower CPU** (10 ms native WASAPI + DTX + Kernel Timer) |
+| **RAM / GPU (Sleep-to-Tray)** | `23.4 MB` / `0% GPU` | `22.9 MB` / `0.0% GPU` | **`22.1–23.0 MB` / `0.0% GPU`** | Zero GPU usage while gaming |
+| **HTTP Thread Spawns & `TIME_WAIT` Sockets** | ~375 threads/min (`Connection: close`) | 1 persistent socket | **1 persistent socket** (HTTP/1.1 `keep-alive` 24/24) | **~100× fewer thread/socket churn** |
+| **Background Process Spawns (`tasklist.exe`)** | Spawns every 5 s | 0 spawns | **0 spawns** (in-memory + Win32 IP Helper) | Zero Defender/EDR micro-stutters |
+| **Streaming PC OBS Heap Churn (Audio + Cam)** | 600 alloc/s + `220–500 MB/s` (Cam) | 0 alloc/frame | **0 alloc/frame** (`pop_frame_into` + `decode_into` + SIMD) | Zero per-frame heap churn on 8 GB laptop |
 
 ---
 
@@ -67,7 +67,7 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 | Asset | Purpose / การใช้งาน |
 |---|---|
 | **`PulseLink-Setup.exe`** | **Recommended Windows Installer** — choose **Gaming PC Mode**, **Streaming PC (OBS) Mode**, or **Both** + automatic Firewall setup (`Private + Public`) |
-| **`PulseLink-v2.0.0-Windows-x64.zip`** | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
+| **`PulseLink-v2.0.1-Windows-x64.zip`** | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
 | **`PulseLinkStudio.exe`** | Standalone Gaming PC app (embedded Sarabun offline fonts, 4-tab TH/EN UI, RNNoise, Webcam Bridge) |
 | **`pulselink-obs.dll`** | Native OBS Studio 30 / 31 / 32 / 33+ audio & camera receiver plugin |
 | **`SHA256SUMS.txt`** | Cryptographic checksums verified automatically by the built-in self-updater |

@@ -312,8 +312,8 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
     let (mut current_port, mut bus_filter) = shared.effective_port_and_bus();
     let mut jitter = JitterFecReceiver::new(shared.jitter_ms.load(Ordering::Relaxed));
     let mut sock: Option<UdpSocket> = bind_udp(current_port);
-    let mut buf = [0u8; 2048];
-    let mut pcm_scratch = Vec::<u8>::with_capacity(1920);
+    let mut buf = [0u8; 4096];
+    let mut pcm_scratch = Vec::<u8>::with_capacity(4096);
     let mut cached_hello_ip = String::new();
     let mut cached_hello_addr: Option<SocketAddr> = None;
     let mut latest_seq: u32 = 0;
@@ -960,7 +960,7 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    b"PulseLink OBS Plugin v2.0.0\0".as_ptr() as *const c_char
+    b"PulseLink OBS Plugin v2.0.1\0".as_ptr() as *const c_char
 }
 
 #[no_mangle]
@@ -1068,7 +1068,7 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
 
     (api.blog)(
         LOG_INFO,
-        b"[PulseLink] v2.0.0 Native Rust OBS Audio + Camera Receiver loaded (Auto-Discovery)\0"
+        b"[PulseLink] v2.0.1 Native Rust OBS Audio + Camera Receiver loaded (5/10/20ms + DTX + Auto-Discovery)\0"
             .as_ptr() as *const c_char,
     );
     true

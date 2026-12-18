@@ -8,8 +8,8 @@ use pulselink_dsp::{
     MicInputMode,
 };
 use pulselink_proto::{
-    decode_hello, encode_pcm_packet, encode_pong, encode_xor_parity, BUS_CHAT, BUS_GAME, BUS_MIC,
-    FRAME_SAMPLES, HEADER_SIZE, SAMPLE_RATE,
+    decode_hello, encode_dtx_keepalive, encode_pcm_packet, encode_pong, encode_xor_parity,
+    BUS_CHAT, BUS_GAME, BUS_MIC, HEADER_SIZE, MAX_FRAME_SAMPLES, SAMPLE_RATE,
 };
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::mem::size_of;
@@ -550,16 +550,16 @@ struct CaptureRing {
 impl CaptureRing {
     fn new(gain: f32) -> Self {
         Self {
-            samples: VecDeque::with_capacity(FRAME_SAMPLES * 2 * 8),
+            samples: VecDeque::with_capacity(MAX_FRAME_SAMPLES * 2 * 4),
             gain,
         }
     }
 
     fn push_stereo(&mut self, data: &[f32]) {
-        let max_len = FRAME_SAMPLES * 2 * 6;
+        let max_len = MAX_FRAME_SAMPLES * 2 * 4;
         if self.samples.len() + data.len() > max_len {
             let drop_count =
-                (self.samples.len() + data.len()).saturating_sub(FRAME_SAMPLES * 2 * 2);
+                (self.samples.len() + data.len()).saturating_sub(MAX_FRAME_SAMPLES * 2 * 2);
             let actual = (drop_count & !1).min(self.samples.len());
             self.samples.drain(..actual);
         }
@@ -1247,28 +1247,34 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let mut cached_chat_muted = false;
     let mut cached_game_pct = 100.0f32;
     let mut cached_chat_pct = 100.0f32;
-    let mut cached_fec = true;
+    let mut cached_fec = false;
+    let mut cached_frame_ms = 10u32;
+    let mut cached_auto_standby = true;
+    let mut cached_dtx = true;
     let mut cached_duck = pulselink_dsp::AutoDuckConfig::default();
 
     let mut game_seq: u32 = 0;
     let mut chat_seq: u32 = 0;
-    let mut game_mix = vec![0.0f32; FRAME_SAMPLES * 2];
-    let mut chat_mix = vec![0.0f32; FRAME_SAMPLES * 2];
+    let mut game_silent_ms: u32 = 0;
+    let mut chat_silent_ms: u32 = 0;
+    let mut game_dtx_keepalive_ms: u32 = 0;
+    let mut chat_dtx_keepalive_ms: u32 = 0;
 
-    let mut g_pkt = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 4);
-    let mut g_prev = Vec::with_capacity(FRAME_SAMPLES * 4);
-    let mut g_fec = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 4);
+    let mut game_mix = vec![0.0f32; MAX_FRAME_SAMPLES * 2];
+    let mut chat_mix = vec![0.0f32; MAX_FRAME_SAMPLES * 2];
 
-    let mut c_pkt = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 4);
-    let mut c_prev = Vec::with_capacity(FRAME_SAMPLES * 4);
-    let mut c_fec = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 4);
+    let mut g_pkt = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
+    let mut g_prev = Vec::with_capacity(MAX_FRAME_SAMPLES * 4);
+    let mut g_fec = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
 
-    let frame_dur = Duration::from_micros(5000);
+    let mut c_pkt = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
+    let mut c_prev = Vec::with_capacity(MAX_FRAME_SAMPLES * 4);
+    let mut c_fec = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 4);
+
     let mut next_tick = Instant::now();
     let mut last_hello_poll = Instant::now() - Duration::from_secs(1);
 
     loop {
-        // Poll 1 Hz OBS PLKH heartbeats at 5 Hz instead of 200 Hz (saves ~390 kernel syscalls/sec!)
         if last_hello_poll.elapsed() >= Duration::from_millis(200) {
             last_hello_poll = Instant::now();
             poll_obs_hello_and_reply_pong(&game_sock, BUS_GAME, &mut game_peer);
@@ -1279,6 +1285,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         if cur_ver != cached_ver {
             cached_ver = cur_ver;
             cached_eff_ip = state.effective_target_ip();
+            let link = state.companion.lock().unwrap().detected_link_type.clone();
             {
                 let c = state.config.lock().unwrap();
                 cached_game_port = c.game_port;
@@ -1287,52 +1294,14 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 cached_chat_muted = c.chat_muted;
                 cached_game_pct = c.game_volume_pct;
                 cached_chat_pct = c.chat_volume_pct;
-                cached_fec = c.fec_enabled;
+                cached_fec = c.effective_fec(&link);
+                cached_frame_ms = c.normalized_frame_ms();
+                cached_auto_standby = c.obs_auto_standby;
+                cached_dtx = c.dtx_silence_skip;
                 cached_duck = c.ducking.clone();
             }
             cached_game_addr = parse_target_addr(&cached_eff_ip, cached_game_port);
             cached_chat_addr = parse_target_addr(&cached_eff_ip, cached_chat_port);
-        }
-
-        // Update obs_peer_text ONLY when peer status actually changes (0 allocs/sec steady state!)
-        let peer_changed = match game_peer.or(chat_peer) {
-            Some((addr, _)) => !last_peer_label.contains(&addr.ip().to_string()) || !last_peer_label.starts_with("OBS Connected"),
-            None => {
-                if cached_eff_ip.is_empty() {
-                    last_peer_label != "Searching LAN for OBS…"
-                } else {
-                    !last_peer_label.ends_with(&cached_eff_ip) || !last_peer_label.starts_with("Auto -> ")
-                }
-            }
-        };
-        if peer_changed {
-            last_peer_label = if let Some((addr, _)) = game_peer.or(chat_peer) {
-                format!("OBS Connected ({})", addr.ip())
-            } else if cached_eff_ip.is_empty() {
-                "Searching LAN for OBS…".to_string()
-            } else {
-                format!("Auto -> {cached_eff_ip}")
-            };
-            if let Ok(mut pt) = state.obs_peer_text.lock() {
-                *pt = last_peer_label.clone();
-            }
-        }
-
-        if !state.streaming.load(Ordering::Relaxed) {
-            if !workers.is_empty() {
-                for w in workers.drain(..) {
-                    w.stop_now();
-                }
-                active_topo = BusTopology::Idle;
-                if let Ok(mut m) = state.capture_mode_text.lock() {
-                    *m = "Idle".to_string();
-                }
-                SharedState::set_f32(&state.game_peak_bits, 0.0);
-                SharedState::set_f32(&state.chat_peak_bits, 0.0);
-            }
-            thread::sleep(Duration::from_millis(60));
-            next_tick = Instant::now();
-            continue;
         }
 
         if cached_game_port != bound_game_port {
@@ -1346,6 +1315,65 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 chat_sock = s;
                 bound_chat_port = cached_chat_port;
             }
+        }
+
+        let obs_connected = game_peer.is_some() || chat_peer.is_some();
+        state.obs_audio_active.store(obs_connected, Ordering::Relaxed);
+
+        let peer_changed = match game_peer.or(chat_peer) {
+            Some((addr, _)) => !last_peer_label.contains(&addr.ip().to_string()) || !last_peer_label.starts_with("OBS Connected"),
+            None => {
+                if cached_eff_ip.is_empty() {
+                    last_peer_label != "Searching LAN for OBS…"
+                } else if cached_auto_standby {
+                    !last_peer_label.starts_with("Standby (Waiting OBS")
+                } else {
+                    !last_peer_label.ends_with(&cached_eff_ip) || !last_peer_label.starts_with("Auto -> ")
+                }
+            }
+        };
+        if peer_changed {
+            last_peer_label = if let Some((addr, _)) = game_peer.or(chat_peer) {
+                format!("OBS Connected ({})", addr.ip())
+            } else if cached_eff_ip.is_empty() {
+                "Searching LAN for OBS…".to_string()
+            } else if cached_auto_standby {
+                format!("Standby (Waiting OBS • {cached_eff_ip})")
+            } else {
+                format!("Auto -> {cached_eff_ip}")
+            };
+            if let Ok(mut pt) = state.obs_peer_text.lock() {
+                *pt = last_peer_label.clone();
+            }
+        }
+
+        let streaming = state.streaming.load(Ordering::Relaxed);
+        let in_standby = streaming && cached_auto_standby && !obs_connected;
+
+        if !streaming || in_standby {
+            if !workers.is_empty() {
+                for w in workers.drain(..) {
+                    w.stop_now();
+                }
+                active_topo = BusTopology::Idle;
+                SharedState::set_f32(&state.game_peak_bits, 0.0);
+                SharedState::set_f32(&state.chat_peak_bits, 0.0);
+            }
+            let target_mode = if in_standby {
+                "Eco Standby (0.02% CPU — Waiting for OBS)"
+            } else {
+                "Idle"
+            };
+            if let Ok(mut m) = state.capture_mode_text.lock() {
+                if *m != target_mode {
+                    *m = target_mode.to_string();
+                }
+            }
+            thread::sleep(Duration::from_millis(120));
+            next_tick = Instant::now();
+            game_silent_ms = 0;
+            chat_silent_ms = 0;
+            continue;
         }
 
         let dirty = state.config_dirty.swap(false, Ordering::Relaxed);
@@ -1405,17 +1433,19 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         }
 
-        // Exact 5.0 ms kernel high-resolution waitable timer pacing (0.00% CPU busy-spin!)
+        let frame_samples = ((SAMPLE_RATE as usize) * (cached_frame_ms as usize)) / 1000;
+        let frame_stereo = frame_samples * 2;
+        let frame_dur = Duration::from_millis(cached_frame_ms as u64);
         next_tick += frame_dur;
         let now = Instant::now();
         if next_tick > now {
             timer.wait_until(next_tick);
-        } else if now - next_tick > Duration::from_millis(25) {
+        } else if now - next_tick > Duration::from_millis(35) {
             next_tick = now;
         }
 
         let mic_active = state.mic_gate_open.load(Ordering::Relaxed);
-        let duck_mult = ducker.step_5ms(&cached_duck, mic_active);
+        let duck_mult = ducker.step_ms(&cached_duck, mic_active, cached_frame_ms as f32);
         SharedState::set_f32(&state.duck_gain_bits, duck_mult);
 
         let game_gain = if cached_game_muted {
@@ -1434,27 +1464,29 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             fader_pct_to_gain(cached_chat_pct) * mult
         };
 
-        game_mix.fill(0.0);
+        let g_slice = &mut game_mix[..frame_stereo];
+        g_slice.fill(0.0);
         let mut has_chat_worker = false;
         for w in &workers {
             if w.bus == BUS_CHAT {
                 has_chat_worker = true;
             }
         }
+        let c_slice = &mut chat_mix[..frame_stereo];
         if has_chat_worker {
-            chat_mix.fill(0.0);
+            c_slice.fill(0.0);
         }
         for w in &workers {
             if let Ok(mut r) = w.ring.lock() {
-                let avail = (r.samples.len() & !1).min(FRAME_SAMPLES * 2);
+                let avail = (r.samples.len() & !1).min(frame_stereo);
                 if avail == 0 {
                     continue;
                 }
                 let g = r.gain;
-                let dst = if w.bus == BUS_CHAT {
-                    &mut chat_mix
+                let dst: &mut [f32] = if w.bus == BUS_CHAT {
+                    &mut c_slice[..]
                 } else {
-                    &mut game_mix
+                    &mut g_slice[..]
                 };
                 let (s1, s2) = r.samples.as_slices();
                 let n1 = avail.min(s1.len());
@@ -1469,9 +1501,9 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         }
 
-        // Transmit Game Bus (48200) — zero heap allocations!
+        // Transmit Game Bus (48200) — with 2s-hangover DTX silence skip!
         let mut g_peak = 0.0f32;
-        for s in &mut game_mix {
+        for s in g_slice.iter_mut() {
             let v = (*s * game_gain).clamp(-1.0, 1.0);
             *s = v;
             if v.abs() > g_peak {
@@ -1479,28 +1511,53 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         }
         SharedState::set_f32(&state.game_peak_bits, g_peak);
-        encode_pcm_packet(BUS_GAME, 2, game_seq, &game_mix, &mut g_pkt);
-        if send_bus_packet_cached(&game_sock, &g_pkt, cached_game_addr, game_peer) {
-            state.game_packets_sent.fetch_add(1, Ordering::Relaxed);
+
+        if g_peak > 1e-4 {
+            game_silent_ms = 0;
+            game_dtx_keepalive_ms = 0;
+        } else {
+            game_silent_ms = game_silent_ms.saturating_add(cached_frame_ms);
         }
-        if cached_fec {
-            if (game_seq & 1) == 0 {
+
+        if cached_dtx && game_silent_ms >= 2000 {
+            game_dtx_keepalive_ms = game_dtx_keepalive_ms.saturating_add(cached_frame_ms);
+            if game_dtx_keepalive_ms >= 500 {
+                game_dtx_keepalive_ms = 0;
+                let dtx = encode_dtx_keepalive(BUS_GAME, 2, game_seq);
+                let _ = send_bus_packet_cached(&game_sock, &dtx, cached_game_addr, game_peer);
                 g_prev.clear();
-                g_prev.extend_from_slice(&g_pkt[HEADER_SIZE..]);
-            } else if !g_prev.is_empty() {
-                encode_xor_parity(BUS_GAME, 2, game_seq, &g_prev, &g_pkt[HEADER_SIZE..], &mut g_fec);
-                let _ = send_bus_packet_cached(&game_sock, &g_fec, cached_game_addr, game_peer);
             }
+        } else {
+            encode_pcm_packet(BUS_GAME, 2, game_seq, g_slice, &mut g_pkt);
+            if send_bus_packet_cached(&game_sock, &g_pkt, cached_game_addr, game_peer) {
+                state.game_packets_sent.fetch_add(1, Ordering::Relaxed);
+            }
+            if cached_fec {
+                if (game_seq & 1) == 0 {
+                    g_prev.clear();
+                    g_prev.extend_from_slice(&g_pkt[HEADER_SIZE..]);
+                } else if !g_prev.is_empty() && g_prev.len() == g_pkt.len() - HEADER_SIZE {
+                    encode_xor_parity(
+                        BUS_GAME,
+                        2,
+                        game_seq,
+                        &g_prev,
+                        &g_pkt[HEADER_SIZE..],
+                        &mut g_fec,
+                    );
+                    let _ = send_bus_packet_cached(&game_sock, &g_fec, cached_game_addr, game_peer);
+                }
+            }
+            game_seq = game_seq.wrapping_add(1);
         }
-        game_seq = game_seq.wrapping_add(1);
 
         // Transmit Chat Bus (48201) ONLY if apps are routed to Chat OR OBS Chat source is connected!
         if has_chat_worker || chat_peer.is_some() {
             if !has_chat_worker {
-                chat_mix.fill(0.0);
+                c_slice.fill(0.0);
             }
             let mut c_peak = 0.0f32;
-            for s in &mut chat_mix {
+            for s in c_slice.iter_mut() {
                 let v = (*s * chat_gain).clamp(-1.0, 1.0);
                 *s = v;
                 if v.abs() > c_peak {
@@ -1508,27 +1565,46 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 }
             }
             SharedState::set_f32(&state.chat_peak_bits, c_peak);
-            encode_pcm_packet(BUS_CHAT, 2, chat_seq, &chat_mix, &mut c_pkt);
-            if send_bus_packet_cached(&chat_sock, &c_pkt, cached_chat_addr, chat_peer) {
-                state.chat_packets_sent.fetch_add(1, Ordering::Relaxed);
+
+            if c_peak > 1e-4 {
+                chat_silent_ms = 0;
+                chat_dtx_keepalive_ms = 0;
+            } else {
+                chat_silent_ms = chat_silent_ms.saturating_add(cached_frame_ms);
             }
-            if cached_fec {
-                if (chat_seq & 1) == 0 {
+
+            if cached_dtx && chat_silent_ms >= 2000 {
+                chat_dtx_keepalive_ms = chat_dtx_keepalive_ms.saturating_add(cached_frame_ms);
+                if chat_dtx_keepalive_ms >= 500 {
+                    chat_dtx_keepalive_ms = 0;
+                    let dtx = encode_dtx_keepalive(BUS_CHAT, 2, chat_seq);
+                    let _ = send_bus_packet_cached(&chat_sock, &dtx, cached_chat_addr, chat_peer);
                     c_prev.clear();
-                    c_prev.extend_from_slice(&c_pkt[HEADER_SIZE..]);
-                } else if !c_prev.is_empty() {
-                    encode_xor_parity(
-                        BUS_CHAT,
-                        2,
-                        chat_seq,
-                        &c_prev,
-                        &c_pkt[HEADER_SIZE..],
-                        &mut c_fec,
-                    );
-                    let _ = send_bus_packet_cached(&chat_sock, &c_fec, cached_chat_addr, chat_peer);
                 }
+            } else {
+                encode_pcm_packet(BUS_CHAT, 2, chat_seq, c_slice, &mut c_pkt);
+                if send_bus_packet_cached(&chat_sock, &c_pkt, cached_chat_addr, chat_peer) {
+                    state.chat_packets_sent.fetch_add(1, Ordering::Relaxed);
+                }
+                if cached_fec {
+                    if (chat_seq & 1) == 0 {
+                        c_prev.clear();
+                        c_prev.extend_from_slice(&c_pkt[HEADER_SIZE..]);
+                    } else if !c_prev.is_empty() && c_prev.len() == c_pkt.len() - HEADER_SIZE {
+                        encode_xor_parity(
+                            BUS_CHAT,
+                            2,
+                            chat_seq,
+                            &c_prev,
+                            &c_pkt[HEADER_SIZE..],
+                            &mut c_fec,
+                        );
+                        let _ =
+                            send_bus_packet_cached(&chat_sock, &c_fec, cached_chat_addr, chat_peer);
+                    }
+                }
+                chat_seq = chat_seq.wrapping_add(1);
             }
-            chat_seq = chat_seq.wrapping_add(1);
         } else {
             SharedState::set_f32(&state.chat_peak_bits, 0.0);
         }
@@ -1607,11 +1683,11 @@ fn run_mic_loop(state: Arc<SharedState>) {
     let mut monitor: Option<LocalMicMonitor> = None;
 
     let mut seq: u32 = 0;
-    let mut fifo = VecDeque::<f32>::with_capacity(FRAME_SAMPLES * 8);
-    let mut frame = vec![0.0f32; FRAME_SAMPLES];
-    let mut pkt_buf = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 2);
-    let mut prev_payload = Vec::with_capacity(FRAME_SAMPLES * 2);
-    let mut fec_buf = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 2);
+    let mut fifo = VecDeque::<f32>::with_capacity(MAX_FRAME_SAMPLES * 4);
+    let mut frame = vec![0.0f32; MAX_FRAME_SAMPLES];
+    let mut pkt_buf = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 2);
+    let mut prev_payload = Vec::with_capacity(MAX_FRAME_SAMPLES * 2);
+    let mut fec_buf = Vec::with_capacity(HEADER_SIZE + MAX_FRAME_SAMPLES * 2);
     let mut prev_ptt_down = false;
 
     loop {
@@ -1619,14 +1695,16 @@ fn run_mic_loop(state: Arc<SharedState>) {
 
         let streaming = state.streaming.load(Ordering::Relaxed);
         let mic_test = state.mic_test_enabled.load(Ordering::Relaxed);
+        let auto_standby = state.config.lock().unwrap().obs_auto_standby;
+        let obs_needs_mic =
+            !auto_standby || mic_peer.is_some() || state.obs_audio_active.load(Ordering::Relaxed);
 
-        // Run mic capture whenever streaming OR when Mic Test is active (so user can tune threshold before going live!)
-        if !streaming && !mic_test {
+        if (!streaming || !obs_needs_mic) && !mic_test {
             monitor = None;
             state.mic_gate_open.store(false, Ordering::Relaxed);
             SharedState::set_f32(&state.mic_peak_bits, 0.0);
             SharedState::set_f32(&state.mic_input_db_bits, -60.0);
-            thread::sleep(Duration::from_millis(40));
+            thread::sleep(Duration::from_millis(120));
             continue;
         }
 
@@ -1797,8 +1875,8 @@ fn run_mic_loop(state: Arc<SharedState>) {
             }
 
             fifo.clear();
-            let mut conv_stereo = Vec::<f32>::with_capacity(FRAME_SAMPLES * 4);
-            let mut conv_scratch = Vec::<f32>::with_capacity(FRAME_SAMPLES * 4);
+            let mut conv_stereo = Vec::<f32>::with_capacity(MAX_FRAME_SAMPLES * 2);
+            let mut conv_scratch = Vec::<f32>::with_capacity(MAX_FRAME_SAMPLES * 2);
 
             // Lock-free config_version cache for mic hot path (0 mutex locks/sec steady state!)
             let mut cached_ver = 0u64;
@@ -1807,8 +1885,13 @@ fn run_mic_loop(state: Arc<SharedState>) {
             let mut cached_mic_addr: Option<SocketAddr> = None;
             let mut cached_mic_muted = false;
             let mut cached_mic_pct = 100.0f32;
-            let mut cached_fec = true;
+            let mut cached_fec = false;
+            let mut cached_frame_ms = 10u32;
+            let mut cached_auto_standby = true;
+            let mut cached_dtx = true;
             let mut cached_dsp = pulselink_dsp::MicDspConfig::default();
+            let mut mic_silent_ms: u32 = 0;
+            let mut mic_dtx_keepalive_ms: u32 = 0;
 
             let mut last_mic_hello = Instant::now() - Duration::from_secs(1);
 
@@ -1831,18 +1914,29 @@ fn run_mic_loop(state: Arc<SharedState>) {
                 if cur_ver != cached_ver {
                     cached_ver = cur_ver;
                     let eff_ip = state.effective_target_ip();
+                    let link = state.companion.lock().unwrap().detected_link_type.clone();
                     {
                         let c = state.config.lock().unwrap();
                         cached_dev = c.mic_device_id.clone();
                         cached_mic_port = c.mic_port;
                         cached_mic_muted = c.mic_muted;
                         cached_mic_pct = c.mic_volume_pct;
-                        cached_fec = c.fec_enabled;
+                        cached_fec = c.effective_fec(&link);
+                        cached_frame_ms = c.normalized_frame_ms();
+                        cached_auto_standby = c.obs_auto_standby;
+                        cached_dtx = c.dtx_silence_skip;
                         cached_dsp = c.mic_dsp.clone();
                     }
                     cached_mic_addr = parse_target_addr(&eff_ip, cached_mic_port);
                 }
                 if cached_dev != selected_dev || cached_mic_port != bound_port {
+                    break;
+                }
+                if !want_mon
+                    && cached_auto_standby
+                    && mic_peer.is_none()
+                    && !state.obs_audio_active.load(Ordering::Relaxed)
+                {
                     break;
                 }
 
@@ -1916,12 +2010,14 @@ fn run_mic_loop(state: Arc<SharedState>) {
                 prev_ptt_down = ptt_down;
                 let is_streaming_now = state.streaming.load(Ordering::Relaxed);
 
-                while fifo.len() >= FRAME_SAMPLES {
-                    for slot in &mut frame {
+                let frame_samples = ((SAMPLE_RATE as usize) * (cached_frame_ms as usize)) / 1000;
+                while fifo.len() >= frame_samples {
+                    let f_slice = &mut frame[..frame_samples];
+                    for slot in f_slice.iter_mut() {
                         *slot = fifo.pop_front().unwrap_or(0.0);
                     }
                     let telem = dsp.process_frame(
-                        &mut frame,
+                        f_slice,
                         &cached_dsp,
                         bus_gain,
                         cached_mic_muted,
@@ -1934,22 +2030,39 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     state.mic_gate_open.store(telem.gate_open, Ordering::Relaxed);
 
                     if let Some(ref mon) = monitor {
-                        mon.write_mono_as_stereo(&frame);
+                        mon.write_mono_as_stereo(f_slice);
                     }
 
                     if is_streaming_now {
-                        // When OBS Mic source is connected OR mic is actively speaking, transmit every 5ms frame;
-                        // when completely silent with no connected OBS Mic peer, drop redundant silence spam!
-                        if mic_peer.is_some() || telem.output_peak > 0.0 || (seq % 40 == 0) {
-                            encode_pcm_packet(BUS_MIC, 1, seq, &frame, &mut pkt_buf);
+                        if telem.output_peak > 1e-4 {
+                            mic_silent_ms = 0;
+                            mic_dtx_keepalive_ms = 0;
+                        } else {
+                            mic_silent_ms = mic_silent_ms.saturating_add(cached_frame_ms);
+                        }
+
+                        if cached_dtx && mic_silent_ms >= 2000 {
+                            mic_dtx_keepalive_ms =
+                                mic_dtx_keepalive_ms.saturating_add(cached_frame_ms);
+                            if mic_dtx_keepalive_ms >= 500 {
+                                mic_dtx_keepalive_ms = 0;
+                                let dtx = encode_dtx_keepalive(BUS_MIC, 1, seq);
+                                let _ =
+                                    send_bus_packet_cached(&sock, &dtx, cached_mic_addr, mic_peer);
+                                prev_payload.clear();
+                            }
+                        } else {
+                            encode_pcm_packet(BUS_MIC, 1, seq, f_slice, &mut pkt_buf);
                             if send_bus_packet_cached(&sock, &pkt_buf, cached_mic_addr, mic_peer) {
                                 state.mic_packets_sent.fetch_add(1, Ordering::Relaxed);
                             }
-                            if cached_fec && (mic_peer.is_some() || telem.output_peak > 0.0) {
+                            if cached_fec {
                                 if (seq & 1) == 0 {
                                     prev_payload.clear();
                                     prev_payload.extend_from_slice(&pkt_buf[HEADER_SIZE..]);
-                                } else if !prev_payload.is_empty() {
+                                } else if !prev_payload.is_empty()
+                                    && prev_payload.len() == pkt_buf.len() - HEADER_SIZE
+                                {
                                     encode_xor_parity(
                                         BUS_MIC,
                                         1,
@@ -1966,8 +2079,8 @@ fn run_mic_loop(state: Arc<SharedState>) {
                                     );
                                 }
                             }
+                            seq = seq.wrapping_add(1);
                         }
-                        seq = seq.wrapping_add(1);
                     }
                 }
             }

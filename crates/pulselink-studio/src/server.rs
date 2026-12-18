@@ -47,6 +47,7 @@ struct StateResponse {
     capture_mode: String,
     obs_peer: String,
     effective_target_ip: String,
+    effective_fec: bool,
     auto_profile_game: String,
     last_error: String,
     game_packets: u64,
@@ -132,6 +133,10 @@ struct ConfigPatch {
     chat_port: Option<u16>,
     mic_port: Option<u16>,
     fec_enabled: Option<bool>,
+    network_mode: Option<String>,
+    frame_ms: Option<u32>,
+    obs_auto_standby: Option<bool>,
+    dtx_silence_skip: Option<bool>,
     auto_start: Option<bool>,
     game_muted: Option<bool>,
     chat_muted: Option<bool>,
@@ -444,6 +449,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             ("GET", "/api/state") => {
                 state.mark_ui_active();
                 let eff_ip = state.effective_target_ip();
+                let comp = state.companion.lock().unwrap().clone();
+                let cfg_clone = state.config.lock().unwrap().clone();
+                let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type);
                 let resp = StateResponse {
                     version: APP_VERSION.to_string(),
                     streaming: state.streaming.load(Ordering::Relaxed),
@@ -452,6 +460,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     capture_mode: state.capture_mode_text.lock().unwrap().clone(),
                     obs_peer: state.obs_peer_text.lock().unwrap().clone(),
                     effective_target_ip: eff_ip,
+                    effective_fec: eff_fec,
                     auto_profile_game: state.auto_profile_game.lock().unwrap().clone(),
                     last_error: state.last_error.lock().unwrap().clone(),
                     game_packets: state.game_packets_sent.load(Ordering::Relaxed),
@@ -463,9 +472,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     mic_input_db: SharedState::get_f32(&state.mic_input_db_bits),
                     mic_comp_gr_db: SharedState::get_f32(&state.mic_comp_gr_bits),
                     duck_gain: SharedState::get_f32(&state.duck_gain_bits),
-                    companion: state.companion.lock().unwrap().clone(),
+                    companion: comp,
                     update_info: state.update_info.lock().unwrap().clone(),
-                    config: state.config.lock().unwrap().clone(),
+                    config: cfg_clone,
                     apps: state.apps.lock().unwrap().clone(),
                     running_exes: state.running_exes.lock().unwrap().clone(),
                     mics: state.mics.lock().unwrap().clone(),
@@ -521,6 +530,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.chat_port { cfg.chat_port = v; }
                         if let Some(v) = p.mic_port { cfg.mic_port = v; }
                         if let Some(v) = p.fec_enabled { cfg.fec_enabled = v; }
+                        if let Some(v) = p.network_mode { cfg.network_mode = v; }
+                        if let Some(v) = p.frame_ms { cfg.frame_ms = v; }
+                        if let Some(v) = p.obs_auto_standby { cfg.obs_auto_standby = v; }
+                        if let Some(v) = p.dtx_silence_skip { cfg.dtx_silence_skip = v; }
                         if let Some(v) = p.auto_start { cfg.auto_start = v; }
                         if let Some(v) = p.game_muted { cfg.game_muted = v; }
                         if let Some(v) = p.chat_muted { cfg.chat_muted = v; }

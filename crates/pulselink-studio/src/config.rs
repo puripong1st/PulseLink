@@ -140,6 +140,12 @@ fn default_exposure() -> i32 {
 fn default_profile_id() -> String {
     "chatting".to_string()
 }
+fn default_frame_ms() -> u32 {
+    10
+}
+fn default_net_mode() -> String {
+    "auto".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudioConfig {
@@ -153,6 +159,14 @@ pub struct StudioConfig {
     pub mic_port: u16,
     pub web_port: u16,
     pub fec_enabled: bool,
+    #[serde(default = "default_net_mode")]
+    pub network_mode: String, // "auto" | "lan" | "wifi"
+    #[serde(default = "default_frame_ms")]
+    pub frame_ms: u32, // 5 | 10 | 20 (default 10 ms matches WASAPI & RNNoise!)
+    #[serde(default = "default_true")]
+    pub obs_auto_standby: bool, // Sleep at ~0.02% CPU when OBS is closed; wake <10ms on PLKH
+    #[serde(default = "default_true")]
+    pub dtx_silence_skip: bool, // Drop redundant silent PCM after 2s digital silence
     pub auto_start: bool,
     pub game_muted: bool,
     pub chat_muted: bool,
@@ -250,6 +264,10 @@ impl Default for StudioConfig {
             mic_port: DEFAULT_MIC_PORT,
             web_port: DEFAULT_WEB_PORT,
             fec_enabled: true,
+            network_mode: default_net_mode(),
+            frame_ms: default_frame_ms(),
+            obs_auto_standby: true,
+            dtx_silence_skip: true,
             auto_start: true,
             game_muted: false,
             chat_muted: false,
@@ -299,6 +317,27 @@ impl StudioConfig {
             }
         }
         Self::default()
+    }
+
+    pub fn normalized_frame_ms(&self) -> u32 {
+        match self.frame_ms {
+            5 => 5,
+            20 => 20,
+            _ => 10,
+        }
+    }
+
+    pub fn effective_fec(&self, detected_link: &str) -> bool {
+        match self.network_mode.as_str() {
+            "lan" => false,
+            "wifi" => true,
+            "auto" => match detected_link {
+                "lan" => false,
+                "wifi" => true,
+                _ => self.fec_enabled,
+            },
+            _ => self.fec_enabled,
+        }
     }
 
     pub fn save(&self) {
@@ -482,6 +521,7 @@ pub struct CompanionStatus {
     pub sunshine_label: String,
     pub lan_ip: String,
     pub hostname: String,
+    pub detected_link_type: String, // "lan" | "wifi" | "unknown"
     pub discovered_obs: Vec<DiscoveredPeer>,
 }
 
@@ -534,6 +574,7 @@ pub struct SharedState {
     pub mic_mute_vk_atomic: AtomicU32,
     pub cam_privacy_vk_atomic: AtomicU32,
     pub has_game_rules_atomic: AtomicBool,
+    pub obs_audio_active: AtomicBool,
     pub mic_gate_open: AtomicBool,
     pub game_packets_sent: AtomicU64,
     pub chat_packets_sent: AtomicU64,
@@ -578,6 +619,7 @@ impl SharedState {
             mic_mute_vk_atomic: AtomicU32::new(mic_vk),
             cam_privacy_vk_atomic: AtomicU32::new(cam_vk),
             has_game_rules_atomic: AtomicBool::new(has_rules),
+            obs_audio_active: AtomicBool::new(false),
             mic_gate_open: AtomicBool::new(false),
             game_packets_sent: AtomicU64::new(0),
             chat_packets_sent: AtomicU64::new(0),

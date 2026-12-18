@@ -12,6 +12,32 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+use windows::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry, MIB_IFROW};
+
+const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
+const IF_TYPE_IEEE80211: u32 = 71;
+
+/// Pure-Win32 zero-spawn detection of whether the Gaming PC's active interface is wired LAN or Wi-Fi.
+pub fn detect_link_type() -> String {
+    unsafe {
+        let mut if_idx = 0u32;
+        // 8.8.8.8 in network byte order = 0x08080808 -> resolves default outbound interface
+        if GetBestInterface(0x0808_0808, &mut if_idx) == 0 {
+            let mut row = MIB_IFROW {
+                dwIndex: if_idx,
+                ..Default::default()
+            };
+            if GetIfEntry(&mut row) == 0 {
+                return match row.dwType {
+                    IF_TYPE_IEEE80211 => "wifi".to_string(),
+                    IF_TYPE_ETHERNET_CSMACD => "lan".to_string(),
+                    _ => "unknown".to_string(),
+                };
+            }
+        }
+    }
+    "unknown".to_string()
+}
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -76,12 +102,20 @@ pub fn restart_sunshine_service() {
 pub fn start_companion_and_discovery(state: Arc<SharedState>) {
     let lan_ip = detect_lan_ip();
     let hostname = detect_hostname();
+    let link_type = detect_link_type();
+    if let Ok(mut comp) = state.companion.lock() {
+        comp.lan_ip = lan_ip.clone();
+        comp.hostname = hostname.clone();
+        comp.detected_link_type = link_type.clone();
+    }
+    state.bump_config_version();
 
     // Thread 1: Zero-spawn Sunshine status monitor (sleeps longer when UI is closed)
     {
         let st = state.clone();
         let ip_c = lan_ip.clone();
         let host_c = hostname.clone();
+        let link_c = link_type;
         thread::spawn(move || {
             let mut initialized = false;
             loop {
@@ -94,6 +128,7 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
                         comp.sunshine_label = s_label;
                         comp.lan_ip = ip_c.clone();
                         comp.hostname = host_c.clone();
+                        comp.detected_link_type = link_c.clone();
                     }
                     thread::sleep(Duration::from_secs(5));
                 } else {

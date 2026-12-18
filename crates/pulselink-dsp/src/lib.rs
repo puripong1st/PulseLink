@@ -607,12 +607,17 @@ impl AutoDucker {
 
     /// Compute the ducking multiplier for a 5 ms frame based on whether the mic is active.
     pub fn step_5ms(&mut self, cfg: &AutoDuckConfig, mic_active: bool) -> f32 {
+        self.step_ms(cfg, mic_active, 5.0)
+    }
+
+    /// Compute the ducking multiplier for a frame of duration `dt_ms` (e.g. 5, 10, or 20 ms).
+    pub fn step_ms(&mut self, cfg: &AutoDuckConfig, mic_active: bool, dt_ms: f32) -> f32 {
         let target = if cfg.enabled && mic_active {
             db_to_linear(cfg.amount_db.clamp(-24.0, 0.0))
         } else {
             1.0
         };
-        let dt = 0.005f32;
+        let dt = (dt_ms.clamp(1.0, 50.0)) / 1000.0;
         let tau = if target < self.current_gain {
             (cfg.attack_ms.clamp(5.0, 200.0)) / 1000.0
         } else {

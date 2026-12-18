@@ -19,6 +19,7 @@ pub const CAM_FLAG_PRIVACY_MUTED: u8 = 1 << 0;
 pub const CAM_FLAG_MIRROR: u8 = 1 << 1;
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 240; // 5.0 ms @ 48 kHz
+pub const MAX_FRAME_SAMPLES: usize = 960; // 20.0 ms @ 48 kHz
 
 pub const BUS_GAME: u8 = 0;
 pub const BUS_CHAT: u8 = 1;
@@ -26,6 +27,7 @@ pub const BUS_MIC: u8 = 2;
 
 pub const FLAG_PCM: u8 = 0;
 pub const FLAG_XOR_PARITY: u8 = 1;
+pub const FLAG_DTX_SILENCE: u8 = 2;
 
 pub const DEFAULT_GAME_PORT: u16 = 48200;
 pub const DEFAULT_CHAT_PORT: u16 = 48201;
@@ -74,6 +76,22 @@ impl PacketHeader {
             seq,
         })
     }
+}
+
+/// 16-byte DTX silence keepalive packet (0-byte payload). Signals receiver to cleanly reset
+/// jitter sequence without packet-loss penalty so the next sound frame plays instantaneously!
+#[inline]
+pub fn encode_dtx_keepalive(bus_id: u8, channels: u8, seq: u32) -> [u8; HEADER_SIZE] {
+    let mut out = [0u8; HEADER_SIZE];
+    PacketHeader {
+        bus_id,
+        channels,
+        flags: FLAG_DTX_SILENCE,
+        sample_rate: SAMPLE_RATE,
+        seq,
+    }
+    .encode(&mut out);
+    out
 }
 
 /// 16-byte OBS -> Sender heartbeat with sender-monotonic timestamp (us) for RTT calculation.
@@ -219,6 +237,8 @@ pub struct JitterFecReceiver {
     slots: [Slot; 64],
     parities: [ParitySlot; 32],
     next_play_seq: Option<u32>,
+    target_delay_ms: u32,
+    frame_ms: u32,
     target_delay_frames: u32,
     max_delay_frames: u32,
     pub packets_received: u64,
@@ -244,23 +264,26 @@ struct ParitySlot {
 
 impl JitterFecReceiver {
     pub fn new(target_delay_ms: u32) -> Self {
-        let target_frames = (target_delay_ms.clamp(5, 60) + 2) / 5;
+        let clamped_ms = target_delay_ms.clamp(5, 60);
+        let target_frames = ((clamped_ms + 2) / 5).max(1);
         let max_frames = (target_frames + 4).max(8);
         Self {
             slots: std::array::from_fn(|_| Slot {
                 seq: 0,
                 valid: false,
                 channels: 2,
-                data: Vec::with_capacity(FRAME_SAMPLES * 4),
+                data: Vec::with_capacity(MAX_FRAME_SAMPLES * 4),
             }),
             parities: std::array::from_fn(|_| ParitySlot {
                 odd_seq: 0,
                 valid: false,
                 channels: 2,
-                data: Vec::with_capacity(FRAME_SAMPLES * 4),
+                data: Vec::with_capacity(MAX_FRAME_SAMPLES * 4),
             }),
             next_play_seq: None,
-            target_delay_frames: target_frames.max(1),
+            target_delay_ms: clamped_ms,
+            frame_ms: 5,
+            target_delay_frames: target_frames,
             max_delay_frames: max_frames,
             packets_received: 0,
             packets_recovered: 0,
@@ -268,10 +291,16 @@ impl JitterFecReceiver {
         }
     }
 
+    fn recompute_delay_frames(&mut self) {
+        let fms = self.frame_ms.clamp(5, 20);
+        let target_frames = ((self.target_delay_ms + fms / 2) / fms).max(1);
+        self.target_delay_frames = target_frames;
+        self.max_delay_frames = (target_frames + 4).max(6);
+    }
+
     pub fn set_delay_ms(&mut self, target_delay_ms: u32) {
-        let target_frames = (target_delay_ms.clamp(5, 60) + 2) / 5;
-        self.target_delay_frames = target_frames.max(1);
-        self.max_delay_frames = (self.target_delay_frames + 4).max(8);
+        self.target_delay_ms = target_delay_ms.clamp(5, 60);
+        self.recompute_delay_frames();
     }
 
     pub fn reset(&mut self) {
@@ -285,10 +314,26 @@ impl JitterFecReceiver {
     }
 
     pub fn push_packet(&mut self, hdr: PacketHeader, payload: &[u8]) {
-        if payload.is_empty() || payload.len() > FRAME_SAMPLES * 4 {
+        if hdr.flags == FLAG_DTX_SILENCE {
+            // Sender entered DTX silence: cleanly reset playhead so next real audio resumes with 0 stutter!
+            self.reset();
+            return;
+        }
+        if payload.is_empty() || payload.len() > MAX_FRAME_SAMPLES * 4 {
             return;
         }
         if hdr.flags == FLAG_PCM {
+            // Dynamically adapt jitter frame count to 5 / 10 / 20 ms packets
+            let bpf = (hdr.channels as usize) * 2;
+            if bpf > 0 {
+                let samples = payload.len() / bpf;
+                let detected_ms = ((samples as u32 * 1000) / SAMPLE_RATE).clamp(5, 20);
+                if detected_ms != self.frame_ms {
+                    self.frame_ms = detected_ms;
+                    self.recompute_delay_frames();
+                }
+            }
+
             self.packets_received += 1;
             let idx = (hdr.seq as usize) & 63;
             let slot = &mut self.slots[idx];
@@ -507,5 +552,35 @@ mod tests {
         assert_eq!(dec, hdr);
         assert!(dec.is_mirrored());
         assert!(!dec.is_privacy_muted());
+    }
+
+    #[test]
+    fn test_10ms_20ms_frames_and_dtx_wakeup() {
+        let mut rx = JitterFecReceiver::new(10);
+        let mut pkt = Vec::new();
+        // 10 ms stereo = 480 frames * 2 ch = 960 floats -> 1920 bytes
+        let s10 = vec![0.3f32; 480 * 2];
+        encode_pcm_packet(BUS_GAME, 2, 100, &s10, &mut pkt);
+        let h1 = PacketHeader::decode(&pkt).unwrap();
+        rx.push_packet(h1, &pkt[HEADER_SIZE..]);
+        encode_pcm_packet(BUS_GAME, 2, 101, &s10, &mut pkt);
+        let h2 = PacketHeader::decode(&pkt).unwrap();
+        rx.push_packet(h2, &pkt[HEADER_SIZE..]);
+        let mut out = Vec::new();
+        assert_eq!(rx.pop_frame_into(101, &mut out), Some(2));
+        assert_eq!(out.len(), 1920);
+
+        // Send DTX silence keepalive -> resets playhead cleanly, next frame after gap has 0 lost packets!
+        let dtx = encode_dtx_keepalive(BUS_GAME, 2, 102);
+        let hd = PacketHeader::decode(&dtx).unwrap();
+        rx.push_packet(hd, &[]);
+        encode_pcm_packet(BUS_GAME, 2, 500, &s10, &mut pkt);
+        let h3 = PacketHeader::decode(&pkt).unwrap();
+        rx.push_packet(h3, &pkt[HEADER_SIZE..]);
+        encode_pcm_packet(BUS_GAME, 2, 501, &s10, &mut pkt);
+        let h4 = PacketHeader::decode(&pkt).unwrap();
+        rx.push_packet(h4, &pkt[HEADER_SIZE..]);
+        assert_eq!(rx.pop_frame_into(501, &mut out), Some(2));
+        assert_eq!(rx.packets_lost, 0);
     }
 }

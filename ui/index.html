@@ -998,6 +998,17 @@
         </div>
 
         <div class="dsp-card">
+          <div class="fld">
+            <div class="dsp-row">
+              <span data-i18n="net_profile_lbl">Network Profile</span>
+              <span id="linkTypeLbl" class="subtitle">-</span>
+            </div>
+            <div class="seg-pill" style="width:100%;justify-content:space-between" role="group">
+              <button type="button" id="netModeAuto" style="flex:1" onclick="setNetMode('auto')" data-i18n="net_mode_auto">Auto</button>
+              <button type="button" id="netModeLan" style="flex:1" onclick="setNetMode('lan')" data-i18n="net_mode_lan">LAN Cable</button>
+              <button type="button" id="netModeWifi" style="flex:1" onclick="setNetMode('wifi')" data-i18n="net_mode_wifi">Wi-Fi</button>
+            </div>
+          </div>
           <div class="dsp-row">
             <span class="subtitle" data-i18n="discovered_obs">Discovered OBS PCs:</span>
             <div id="obsPeersList" style="display:flex;gap:6px;flex-wrap:wrap"></div>
@@ -1074,6 +1085,20 @@
               <input id="chatPort" class="txt-input num" type="number" aria-label="Chat Port"/>
               <input id="micPort" class="txt-input num" type="number" aria-label="Mic Port"/>
             </div>
+          </div>
+        </div>
+        <div class="field-grid">
+          <label class="fld">
+            <span data-i18n="frame_ms_lbl">Audio Frame Size</span>
+            <select id="frameMsSelect" onchange="patchConfig({frame_ms:+this.value})">
+              <option value="5" data-i18n="frame_5">5 ms (200 Hz)</option>
+              <option value="10" data-i18n="frame_10">10 ms (100 Hz — Recommended)</option>
+              <option value="20" data-i18n="frame_20">20 ms (50 Hz — Ultra-Eco)</option>
+            </select>
+          </label>
+          <div class="fld" style="justify-content:center;gap:6px">
+            <label class="switch-lbl"><input id="standbyChk" type="checkbox" onchange="patchConfig({obs_auto_standby:this.checked})"/><span data-i18n="obs_standby_lbl">OBS Auto-Standby</span></label>
+            <label class="switch-lbl"><input id="dtxChk" type="checkbox" onchange="patchConfig({dtx_silence_skip:this.checked})"/><span data-i18n="dtx_skip_lbl">DTX Silence Skip</span></label>
           </div>
         </div>
         <div class="dsp-row">
@@ -1216,6 +1241,7 @@ async function post(path, body){
 function patchConfig(obj){ return post('/api/config', obj); }
 function setLang(l){ patchConfig({lang: l}); }
 function setUnit(u){ patchConfig({volume_unit: u}); }
+function setNetMode(m){ patchConfig({network_mode: m, fec_enabled: m === 'wifi'}); }
 function toggleAdvanced(){ if(S) patchConfig({advanced_mode: !S.config.advanced_mode}); }
 function toggleStream(){ post('/api/stream', {streaming: !(S && S.streaming)}); }
 function toggleMicTest(){ post('/api/mic_test', {enabled: !(S && S.mic_test)}); }
@@ -1846,6 +1872,17 @@ function renderState(s){
   document.getElementById('cueVolLbl').textContent = Math.round(c.cues.volume_pct) + '%';
   document.getElementById('cueMuteChk').checked = c.cues.mute_beeps;
   document.getElementById('cuePttChk').checked = c.cues.ptt_clicks;
+
+  // Network Mode & Eco Engine Controls
+  const nm = c.network_mode || 'auto';
+  document.getElementById('netModeAuto').classList.toggle('active', nm === 'auto');
+  document.getElementById('netModeLan').classList.toggle('active', nm === 'lan');
+  document.getElementById('netModeWifi').classList.toggle('active', nm === 'wifi');
+  const lt = s.companion.detected_link_type || 'unknown';
+  document.getElementById('linkTypeLbl').textContent = lt === 'lan' ? t('link_detected_lan') : (lt === 'wifi' ? t('link_detected_wifi') : t('link_detected_unknown'));
+  document.getElementById('frameMsSelect').value = String(c.frame_ms || 10);
+  document.getElementById('standbyChk').checked = c.obs_auto_standby !== false;
+  document.getElementById('dtxChk').checked = c.dtx_silence_skip !== false;
 
   // Network & Moonlight Companion
   if(!netLoaded){

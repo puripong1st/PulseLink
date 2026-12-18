@@ -1,5 +1,5 @@
 #define MyAppName "PulseLink"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "puripong1st"
 #define MyAppURL "https://github.com/puripong1st/PulseLink"
 
