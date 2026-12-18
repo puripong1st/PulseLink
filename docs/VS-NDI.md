@@ -39,15 +39,15 @@ flowchart LR
         PL["PulseLink Studio v2.1.0 (0.13% CPU, 0% GPU)"]
     end
 
-    subgraph NET["Router -> Wi-Fi 6 (Link 400 Mbps / Real ~200 Mbps)"]
+    subgraph NET["Router to Wi-Fi 6 (Link 400 Mbps / Real ~200 Mbps)"]
         V["Moonlight HEVC: 25-35 Mbps"]
         A["PulseLink 4-Bus + Asymmetric XOR-2 FEC: ~6 Mbps"]
-        R["Audio Return (OBS Alerts -> Headset): 0 kbps idle"]
+        R["Audio Return (OBS Alerts to Headset): 0 kbps idle"]
     end
 
     subgraph SPC["Streaming Laptop (i5-12500H + 8GB RAM + Intel QSV)"]
         MOBS["Moonlight OBS (D3D11VA Zero-Copy)"]
-        PLOBS["PulseLink OBS Plugin v2.1.0 (0-Alloc, Native UI <1 MB)"]
+        PLOBS["PulseLink OBS Plugin v2.1.0 (0-Alloc, Native UI under 1 MB)"]
         QSV["OBS Output (Intel QuickSync H.264/HEVC)"]
         MOBS --> QSV
         PLOBS --> QSV
