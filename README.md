@@ -17,6 +17,10 @@
   &nbsp;•&nbsp;
   <a href="#-why-pulselink-vs-sonobus-shadowbridge--voicemeeter-vban">Why PulseLink?</a>
   &nbsp;•&nbsp;
+  <a href="docs/VS-NDI.md">PulseLink vs NDI 6</a>
+  &nbsp;•&nbsp;
+  <a href="docs/SINGLE-PC-OBS-AUDIO.md">Single-PC Guide</a>
+  &nbsp;•&nbsp;
   <a href="#-best-used-together-moonlight-obs--pulselink">Moonlight OBS Setup</a>
   &nbsp;•&nbsp;
   <a href="docs/GUIDE-TH.md">คู่มือภาษาไทย</a>
@@ -27,6 +31,11 @@
 </div>
 
 ---
+
+> [!WARNING]
+> **Dual-PC ONLY / รองรับเฉพาะระบบ 2 เครื่อง (Dual-PC) เท่านั้น!**
+> - **English:** PulseLink is designed **exclusively for Dual-PC setups** (1 Gaming PC sending audio/webcam over LAN to 1 separate Streaming PC running OBS). **Do NOT install PulseLink if you game and stream on a single PC** — use OBS Studio's built-in **`Application Audio Capture (BETA)`** instead: see **[Single-PC OBS Audio Guide](docs/SINGLE-PC-OBS-AUDIO.md)**.
+> - **ภาษาไทย:** โปรแกรมนี้ **รองรับเฉพาะ Dual-PC (เครื่องที่ 1 เล่นเกม + เครื่องที่ 2 ยิงสตรีม OBS) เท่านั้น** ไม่รองรับการใช้บนคอมเครื่องเดียวที่ทั้งเล่นเกมและยิงสตรีมในเครื่องเดียวกัน! หากใช้คอมเครื่องเดียวและต้องการแยกเสียงรายโปรแกรมเข้า OBS ให้ใช้ฟีเจอร์ **`Application Audio Capture (BETA)`** ที่มีอยู่ใน OBS ได้เลยโดยไม่ต้องลง PulseLink — อ่านวิธีทำทีละขั้นตอนได้ที่ **[คู่มือแยกเสียงเข้า OBS สำหรับคอมเครื่องเดียว](docs/SINGLE-PC-OBS-AUDIO.md)**
 
 ## ⚡ What is PulseLink? / PulseLink คืออะไร?
 
@@ -59,7 +68,8 @@ Most Dual-PC streamers without a capture card end up stacking **2–4 separate t
 > **Summary / สรุปสั้นๆ:**
 > - **Zero Virtual Cable Hell:** No audio device hijacking, no broken Windows default playback devices, no sample-rate mismatch crackles.
 > - **Real & Lightweight:** Single native Rust executable (`~2.4 MB`), zero Electron/Chromium bloat, zero GPU usage while gaming.
-> - **All-in-One Dual-PC Companion:** Per-app 3-bus audio + RNNoise mic + Gaming PC webcam + OBS Tools diagnostics & SHA-256 self-updater in one tiny package.
+> - **All-in-One Dual-PC Companion:** Per-app 4-bus audio + OBS Audio Return + RNNoise mic + Gaming PC webcam + Native OBS Dark Settings Dialog (`< 1 MB` RAM) in one tiny package.
+> - **Want the full technical showdown vs OBS DistroAV (NDI 6)?** Read **[docs/VS-NDI.md](docs/VS-NDI.md)** — complete CPU/GPU/RAM/Wi-Fi 6 benchmarks, honest pros & cons of both stacks, and real-world Dual-PC bottleneck analysis!
 
 ---
 

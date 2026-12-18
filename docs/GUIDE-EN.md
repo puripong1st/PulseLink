@@ -1,6 +1,12 @@
 # 📖 PulseLink + Moonlight OBS Complete Dual-PC Setup Guide (English)
 
-A complete step-by-step guide to pairing **Moonlight OBS (Video Only, Zero-Copy GPU Decode)** with **PulseLink (3-Bus Per-App Audio + 0-ms Rust Mic DSP & PTT)** for buttery-smooth Dual-PC streaming with zero virtual audio cables.
+> [!WARNING]
+> **Important — PulseLink is for Dual-PC Setups ONLY (Not for Single-PC Streaming!)**
+> - **PulseLink** is engineered strictly for **2-PC setups** (Gaming PC → LAN → separate Streaming PC running OBS).
+> - **If you game and stream on a Single PC:** Do **not** install PulseLink — use OBS Studio's native **`Application Audio Capture (BETA)`** source instead. See our step-by-step **[Single-PC OBS Audio Guide](SINGLE-PC-OBS-AUDIO.md)**.
+> - Looking for a full comparison against OBS DistroAV (NDI 6)? Read **[PulseLink vs NDI 6](VS-NDI.md)**.
+
+A complete step-by-step guide to pairing **Moonlight OBS (Video Only, Zero-Copy GPU Decode)** with **PulseLink (4-Bus Per-App Audio + OBS Audio Return + Pure-Rust RNNoise Mic DSP & PTT)** for buttery-smooth Dual-PC streaming with zero virtual audio cables.
 
 ---
 
