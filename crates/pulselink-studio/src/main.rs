@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod camera;
 mod companion;
 mod config;
 mod icons;
@@ -8,6 +9,7 @@ mod server;
 mod updater;
 
 use config::{SharedState, StudioConfig, APP_VERSION};
+use pulselink_dsp::CueKind;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,11 +36,11 @@ const ID_TOGGLE_STREAM: usize = 1002;
 const ID_MUTE_GAME: usize = 1003;
 const ID_MUTE_CHAT: usize = 1004;
 const ID_MUTE_MIC: usize = 1005;
-const ID_PROF_COMP: usize = 1010;
-const ID_PROF_CHAT: usize = 1011;
-const ID_PROF_MUSIC: usize = 1012;
-const ID_CHECK_UPD: usize = 1020;
-const ID_QUIT: usize = 1099;
+const ID_MUTE_CAM: usize = 1006;
+const ID_PROF_BASE: usize = 1100;
+const ID_PROF_MAX: usize = 1199;
+const ID_CHECK_UPD: usize = 1220;
+const ID_QUIT: usize = 1299;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -98,14 +100,19 @@ fn launch_studio_window(port: u16) {
 
 unsafe fn show_tray_menu(hwnd: HWND) {
     let Some(st) = STATE.get() else { return };
-    let (lang, game_m, chat_m, mic_m, active_prof) = {
+    let (lang, game_m, chat_m, mic_m, cam_m, active_prof, profiles) = {
         let c = st.config.lock().unwrap();
         (
             c.lang.clone(),
             c.game_muted,
             c.chat_muted,
             c.mic_muted,
+            c.camera.privacy_muted,
             c.active_profile.clone(),
+            c.profiles
+                .iter()
+                .map(|p| (p.id.clone(), p.name_th.clone(), p.name_en.clone()))
+                .collect::<Vec<_>>(),
         )
     };
     let streaming = st.streaming.load(Ordering::Relaxed);
@@ -135,25 +142,23 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         streaming,
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    add(ID_MUTE_MIC, if th { "ปิดไมค์ (Mute Mic)" } else { "Mute Mic" }, mic_m);
+    add(
+        ID_MUTE_CAM,
+        if th { "ปิดกล้องด่วน (Privacy Mute)" } else { "Camera Privacy Mute" },
+        cam_m,
+    );
     add(ID_MUTE_GAME, if th { "ปิดเสียง Game Bus" } else { "Mute Game Bus" }, game_m);
     add(ID_MUTE_CHAT, if th { "ปิดเสียง Chat Bus" } else { "Mute Chat Bus" }, chat_m);
-    add(ID_MUTE_MIC, if th { "ปิดเสียง Mic Bus" } else { "Mute Mic Bus" }, mic_m);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    add(
-        ID_PROF_COMP,
-        if th { "โปรไฟล์: เล่นเกมจริงจัง (FPS)" } else { "Profile: Competitive FPS" },
-        active_prof == "competitive",
-    );
-    add(
-        ID_PROF_CHAT,
-        if th { "โปรไฟล์: คุยกับแชท / ปกติ" } else { "Profile: Just Chatting" },
-        active_prof == "chatting",
-    );
-    add(
-        ID_PROF_MUSIC,
-        if th { "โปรไฟล์: สตรีมชิล / เปิดเพลง" } else { "Profile: Chill & Music" },
-        active_prof == "music",
-    );
+    for (idx, (id, name_th, name_en)) in profiles.iter().take(32).enumerate() {
+        let label = if th {
+            format!("โปรไฟล์: {name_th}")
+        } else {
+            format!("Profile: {name_en}")
+        };
+        add(ID_PROF_BASE + idx, &label, active_prof == *id);
+    }
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     add(
         ID_CHECK_UPD,
@@ -212,21 +217,39 @@ unsafe extern "system" fn tray_wnd_proc(
                         c.save();
                     }
                     ID_MUTE_MIC => {
+                        let muted = {
+                            let mut c = st.config.lock().unwrap();
+                            c.mic_muted = !c.mic_muted;
+                            c.save();
+                            c.mic_muted
+                        };
+                        st.trigger_cue(if muted {
+                            CueKind::MicMuted
+                        } else {
+                            CueKind::MicUnmuted
+                        });
+                    }
+                    ID_MUTE_CAM => {
+                        let muted = {
+                            let mut c = st.config.lock().unwrap();
+                            c.camera.privacy_muted = !c.camera.privacy_muted;
+                            c.save();
+                            c.camera.privacy_muted
+                        };
+                        st.camera_dirty.store(true, Ordering::Relaxed);
+                        st.trigger_cue(if muted {
+                            CueKind::CamMuted
+                        } else {
+                            CueKind::CamUnmuted
+                        });
+                    }
+                    id if (ID_PROF_BASE..=ID_PROF_MAX).contains(&id) => {
+                        let idx = id - ID_PROF_BASE;
                         let mut c = st.config.lock().unwrap();
-                        c.mic_muted = !c.mic_muted;
-                        c.save();
-                    }
-                    ID_PROF_COMP => {
-                        st.config.lock().unwrap().apply_profile("competitive");
-                        st.config_dirty.store(true, Ordering::Relaxed);
-                    }
-                    ID_PROF_CHAT => {
-                        st.config.lock().unwrap().apply_profile("chatting");
-                        st.config_dirty.store(true, Ordering::Relaxed);
-                    }
-                    ID_PROF_MUSIC => {
-                        st.config.lock().unwrap().apply_profile("music");
-                        st.config_dirty.store(true, Ordering::Relaxed);
+                        if let Some(pid) = c.profiles.get(idx).map(|p| p.id.clone()) {
+                            c.apply_profile(&pid);
+                            st.config_dirty.store(true, Ordering::Relaxed);
+                        }
                     }
                     ID_CHECK_UPD => {
                         updater::check_for_updates_async(st.clone());
@@ -266,6 +289,7 @@ fn main() {
     let _ = STATE.set(state.clone());
 
     audio::start_audio_engine(state.clone());
+    camera::start_camera_engine(state.clone());
     companion::start_companion_and_discovery(state.clone());
     server::start_server(state.clone());
     updater::check_for_updates_async(state.clone());

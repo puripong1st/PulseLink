@@ -13,7 +13,7 @@ A complete step-by-step guide to pairing **Moonlight OBS (Video Only, Zero-Copy 
 | **Chat Bus (Discord / Voice)** | **PulseLink** | `UDP 48201` | Independent Stereo chat track for OBS mixer/VOD control |
 | **Mic Bus (Gaming PC Mic)** | **PulseLink** | `UDP 48202` | Mono 48 kHz processed by 0-ms Rust DSP (PTT/VAD/HPF/EQ/Comp/Limiter) |
 | **LAN Auto-Discovery** | **PulseLink** | `UDP 48209` | Automatic Gaming PC ↔ OBS PC discovery on LAN |
-| **OBS Control Dock** | **PulseLink** | `TCP 48280` | Full Pro Studio Mixer UI embedded directly inside OBS Studio |
+| **OBS Control Dock & Webcam** | **PulseLink** | `TCP 48280` | 4-Tab Studio Mixer inside OBS Dock + Zero-CPU MJPEG Gaming PC Webcam (`PulseLink Camera Receiver`) |
 
 ---
 
@@ -71,11 +71,15 @@ A complete step-by-step guide to pairing **Moonlight OBS (Video Only, Zero-Copy 
 2. Recommended settings: `1920x1080`, `60 FPS`, `HEVC (H.265)`, `30 Mbps` (Wi-Fi) or `50–80 Mbps` (Ethernet), `Limited` color range, `GPU Hardware Decoding: ON`, `Latency Mode: Smooth (Buffered)`.
 3. Set **Audio Channels** to **`Disabled (Video Only)`** so audio comes exclusively from PulseLink without doubling.
 
-### 3.2 Add PulseLink Audio Receiver Sources
-Click **`+`** in Sources → **`PulseLink Audio Receiver`**:
-1. **`PulseLink Game`**: Bus = `Game Bus (UDP 48200)` · Gaming PC IP = `auto` *(or explicit IP e.g. `192.168.1.39`)* · Jitter Buffer = `10 ms` (Wi-Fi) / `5 ms` (LAN)
-2. **`PulseLink Chat`** *(optional)*: Bus = `Chat / Voice Bus (UDP 48201)` · Gaming PC IP = `auto`
-3. **`PulseLink Mic`**: Bus = `Gaming PC Mic (UDP 48202)` · Gaming PC IP = `auto`
+### 3.2 Add PulseLink Audio & Camera Receiver Sources
+1. **Audio Sources:** Click **`+`** in Sources → **`PulseLink Audio Receiver`**:
+   - **`PulseLink Game`**: Bus = `Game Bus (UDP 48200)` · Gaming PC IP = `auto` · Jitter Buffer = `10 ms` (Wi-Fi) / `5 ms` (LAN)
+   - **`PulseLink Chat`** *(optional)*: Bus = `Chat / Voice Bus (UDP 48201)` · Gaming PC IP = `auto`
+   - **`PulseLink Mic`**: Bus = `Gaming PC Mic (UDP 48202)` · Gaming PC IP = `auto`
+2. **Gaming PC Webcam (New in v2.0!):** Click **`+`** in Sources → **`PulseLink Camera Receiver`**:
+   - Keep **Gaming PC IP = `auto`** and **Port = `48280`** (auto-discovers LAN IP and reuses port 48280 — zero extra firewall rules).
+   - Pick your webcam, resolution (`720p30` recommended for Wi-Fi), Mirror, Privacy Mute hotkey, and Lip-Sync in the **`Camera`** tab of PulseLink Studio.
+   - Hiding the source or closing OBS automatically releases the webcam hardware so its **LED turns OFF**!
 
 ### 3.3 Embed PulseLink Mixer Inside OBS (Custom Browser Dock)
 1. In OBS, open **Docks → Custom Browser Docks…**

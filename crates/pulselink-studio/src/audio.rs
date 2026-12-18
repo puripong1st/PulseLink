@@ -3,12 +3,15 @@
 
 use crate::config::{AppRoute, AudioAppInfo, MicDeviceInfo, SharedState};
 use crate::icons::extract_exe_icon_png;
-use pulselink_dsp::{fader_pct_to_gain, AutoDucker, DuckTarget, MicDspProcessor};
+use pulselink_dsp::{
+    fader_pct_to_gain, synthesize_cue_48k, AutoDucker, CueKind, DuckTarget, MicDspProcessor,
+    MicInputMode,
+};
 use pulselink_proto::{
     decode_hello, encode_pcm_packet, encode_pong, encode_xor_parity, BUS_CHAT, BUS_GAME, BUS_MIC,
     FRAME_SAMPLES, HEADER_SIZE, SAMPLE_RATE,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::mem::size_of;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +41,9 @@ use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IAgileObject,
     IAgileObject_Impl, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, OpenProcess,
@@ -505,7 +511,6 @@ impl CaptureWorker {
 
 #[derive(Clone, Copy)]
 enum LoopbackKind {
-    SystemAll,
     ExcludePid(u32),
     IncludePid(u32),
 }
@@ -527,15 +532,6 @@ fn spawn_loopback_worker(
         let _mm = ProAudioGuard::enter();
 
         let (client, is_process_loopback) = match kind {
-            LoopbackKind::SystemAll => match activate_default_render() {
-                Ok(c) => (c, false),
-                Err(e) => {
-                    if let Ok(mut err) = state.last_error.lock() {
-                        *err = format!("SystemLoopback failed: {e}");
-                    }
-                    return;
-                }
-            },
             LoopbackKind::ExcludePid(pid) => {
                 match activate_process_loopback(
                     pid,
@@ -733,7 +729,6 @@ fn spawn_loopback_worker(
 #[derive(PartialEq, Eq, Clone)]
 enum BusTopology {
     Idle,
-    SystemAllGame,
     ExcludeSingleGame(u32),
     PerAppRouted(Vec<(u32, String, u8)>),
 }
@@ -778,19 +773,12 @@ fn compute_bus_topology(state: &SharedState) -> (BusTopology, String) {
             .unwrap_or(false)
     });
 
-    if !has_chat_app && !any_custom_vol {
-        if blocked_pids.is_empty() {
-            return (
-                BusTopology::SystemAllGame,
-                "All Desktop -> Game Bus (Zero-Overhead Loopback)".to_string(),
-            );
-        }
-        if blocked_pids.len() == 1 {
-            return (
-                BusTopology::ExcludeSingleGame(blocked_pids[0]),
-                format!("Game Bus (Native Exclude: {})", blocked_names.join(", ")),
-            );
-        }
+    if !has_chat_app && !any_custom_vol && blocked_pids.is_empty() {
+        // Always exclude PulseLinkStudio.exe's own PID so local headphone cues & Mic Test NEVER leak to OBS!
+        return (
+            BusTopology::ExcludeSingleGame(std::process::id()),
+            "All Desktop -> Game Bus (Self-Excluded Loopback)".to_string(),
+        );
     }
 
     routed.sort_by_key(|x| x.0);
@@ -878,10 +866,244 @@ pub fn start_audio_engine(state: Arc<SharedState>) {
         thread::spawn(move || run_desktop_buses_loop(st));
     }
 
-    // 3. Dedicated Gaming PC Mic Engine (WASAPI Capture + DSP + PTT/VAD + Mic Test + UDP+FEC)
+    // 3. Dedicated Gaming PC Mic Engine (WASAPI Capture + DSP/RNNoise + PTT/VAD + Mic Test + UDP+FEC)
     {
         let st = state.clone();
         thread::spawn(move || run_mic_loop(st));
+    }
+
+    // 4. Local-Only Headphone Audio Cue Player (never leaks to OBS Game Bus)
+    {
+        let st = state.clone();
+        thread::spawn(move || run_cue_player_loop(st));
+    }
+
+    // 5. Global Hotkey Watcher (Mic Mute + Camera Privacy) + User-Defined Game Auto-Profile Switcher
+    {
+        let st = state.clone();
+        thread::spawn(move || run_hotkey_and_game_watcher(st));
+    }
+}
+
+fn enumerate_user_exes() -> Vec<String> {
+    const IGNORED: &[&str] = &[
+        "system",
+        "registry",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "services.exe",
+        "lsass.exe",
+        "svchost.exe",
+        "fontdrvhost.exe",
+        "dwm.exe",
+        "conhost.exe",
+        "sihost.exe",
+        "taskhostw.exe",
+        "explorer.exe",
+        "runtimebroker.exe",
+        "searchhost.exe",
+        "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe",
+        "ctfmon.exe",
+        "dllhost.exe",
+        "audiodg.exe",
+        "spoolsv.exe",
+        "wmiprvse.exe",
+        "searchindexer.exe",
+        "msmpeng.exe",
+        "securityhealthservice.exe",
+        "pulselinkstudio.exe",
+        "msedge.exe",
+        "msedgewebview2.exe",
+    ];
+    let mut set = BTreeSet::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return Vec::new();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                let lower = name.to_lowercase();
+                if lower.ends_with(".exe") && !IGNORED.contains(&lower.as_str()) {
+                    set.insert(name);
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    set.into_iter().collect()
+}
+
+fn run_cue_player_loop(state: Arc<SharedState>) {
+    let _com = ComGuard::new();
+    let (lock, cv) = &*state.cue_queue;
+    let mut player: Option<LocalMicMonitor> = None;
+
+    loop {
+        let next_kind = {
+            let mut q = lock.lock().unwrap();
+            if let Some(k) = q.pop_front() {
+                Some(k)
+            } else {
+                let (mut q2, _) = cv.wait_timeout(q, Duration::from_secs(2)).unwrap();
+                q2.pop_front()
+            }
+        };
+
+        let Some(kind) = next_kind else {
+            // Release WASAPI render endpoint after 2s idle (0% idle CPU)
+            player = None;
+            continue;
+        };
+
+        let vol_pct = state.config.lock().unwrap().cues.volume_pct;
+        let samples = synthesize_cue_48k(kind, vol_pct);
+        if samples.is_empty() {
+            continue;
+        }
+        if player.is_none() {
+            player = LocalMicMonitor::open();
+        }
+        if let Some(ref mon) = player {
+            let mut offset = 0usize;
+            let deadline = Instant::now() + Duration::from_millis(600);
+            while offset < samples.len() && Instant::now() < deadline {
+                let end = (offset + 480).min(samples.len());
+                let written = mon.write_mono_as_stereo(&samples[offset..end]);
+                offset += written;
+                thread::sleep(Duration::from_millis(if written == 0 { 4 } else { 8 }));
+            }
+            // Brief tail so WASAPI finishes rendering the final samples cleanly
+            thread::sleep(Duration::from_millis(45));
+        }
+    }
+}
+
+fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
+    let mut prev_mic_hk = false;
+    let mut prev_cam_hk = false;
+    let mut last_mic_vk = 0u32;
+    let mut last_cam_vk = 0u32;
+    let mut last_proc_scan = Instant::now() - Duration::from_secs(5);
+    let mut active_auto_game: Option<String> = None;
+
+    loop {
+        // 1. Poll anti-cheat-safe hotkeys every 18ms (works even when audio stream is paused)
+        let (mic_hk_vk, cam_hk_vk) = {
+            let c = state.config.lock().unwrap();
+            (c.mic_mute_hotkey_vk, c.camera.privacy_hotkey_vk)
+        };
+
+        let mic_down = is_vk_down(mic_hk_vk);
+        if mic_hk_vk != last_mic_vk {
+            // Suppress accidental trigger from the keypress used to bind the hotkey
+            last_mic_vk = mic_hk_vk;
+            prev_mic_hk = mic_down;
+        } else if mic_down && !prev_mic_hk {
+            let muted = {
+                let mut c = state.config.lock().unwrap();
+                c.mic_muted = !c.mic_muted;
+                c.save();
+                c.mic_muted
+            };
+            state.trigger_cue(if muted {
+                CueKind::MicMuted
+            } else {
+                CueKind::MicUnmuted
+            });
+            prev_mic_hk = true;
+        } else {
+            prev_mic_hk = mic_down;
+        }
+
+        let cam_down = is_vk_down(cam_hk_vk);
+        if cam_hk_vk != last_cam_vk {
+            last_cam_vk = cam_hk_vk;
+            prev_cam_hk = cam_down;
+        } else if cam_down && !prev_cam_hk {
+            let cam_muted = {
+                let mut c = state.config.lock().unwrap();
+                c.camera.privacy_muted = !c.camera.privacy_muted;
+                c.save();
+                c.camera.privacy_muted
+            };
+            state.camera_dirty.store(true, Ordering::Relaxed);
+            state.trigger_cue(if cam_muted {
+                CueKind::CamMuted
+            } else {
+                CueKind::CamUnmuted
+            });
+            prev_cam_hk = true;
+        } else {
+            prev_cam_hk = cam_down;
+        }
+
+        // 2. Scan running processes every 1.6s for UI game-picker & user-defined Auto-Profile rules
+        if last_proc_scan.elapsed() >= Duration::from_millis(1600) {
+            last_proc_scan = Instant::now();
+            let running = enumerate_user_exes();
+            let running_lower: Vec<String> = running.iter().map(|s| s.to_lowercase()).collect();
+            if let Ok(mut g) = state.running_exes.lock() {
+                *g = running;
+            }
+
+            let mut switched_dirty = false;
+            let matched_rule = {
+                let c = state.config.lock().unwrap();
+                c.game_profile_rules
+                    .iter()
+                    .find(|r| running_lower.iter().any(|exe| exe == &r.exe_name))
+                    .cloned()
+            };
+
+            match matched_rule {
+                Some(rule) => {
+                    if active_auto_game.as_deref() != Some(rule.exe_name.as_str()) {
+                        let mut c = state.config.lock().unwrap();
+                        if c.active_profile != rule.profile_id {
+                            c.apply_profile(&rule.profile_id);
+                            switched_dirty = true;
+                        }
+                        active_auto_game = Some(rule.exe_name.clone());
+                        if let Ok(mut ag) = state.auto_profile_game.lock() {
+                            *ag = rule.exe_name;
+                        }
+                    }
+                }
+                None => {
+                    if active_auto_game.take().is_some() {
+                        let mut c = state.config.lock().unwrap();
+                        let fallback = c.default_profile_id.clone();
+                        if c.active_profile != fallback {
+                            c.apply_profile(&fallback);
+                            switched_dirty = true;
+                        }
+                        if let Ok(mut ag) = state.auto_profile_game.lock() {
+                            ag.clear();
+                        }
+                    }
+                }
+            }
+            if switched_dirty {
+                state.config_dirty.store(true, Ordering::Relaxed);
+            }
+        }
+
+        thread::sleep(Duration::from_millis(18));
     }
 }
 
@@ -934,8 +1156,12 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             if let Some((addr, _)) = game_peer.or(chat_peer) {
                 *pt = format!("OBS Connected ({})", addr.ip());
             } else {
-                let tip = state.config.lock().unwrap().target_ip.clone();
-                *pt = format!("Direct -> {tip}");
+                let eff = state.effective_target_ip();
+                if eff.is_empty() {
+                    *pt = "Searching LAN for OBS…".to_string();
+                } else {
+                    *pt = format!("Auto -> {eff}");
+                }
             }
         }
 
@@ -988,15 +1214,6 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 }
                 match &new_topo {
                     BusTopology::Idle => {}
-                    BusTopology::SystemAllGame => {
-                        workers.push(spawn_loopback_worker(
-                            LoopbackKind::SystemAll,
-                            String::new(),
-                            BUS_GAME,
-                            1.0,
-                            state.clone(),
-                        ));
-                    }
                     BusTopology::ExcludeSingleGame(pid) => {
                         workers.push(spawn_loopback_worker(
                             LoopbackKind::ExcludePid(*pid),
@@ -1047,10 +1264,10 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             next_tick = now;
         }
 
-        let (target_ip, game_port, chat_port, game_muted, chat_muted, game_pct, chat_pct, fec, duck_cfg) = {
+        let target_ip = state.effective_target_ip();
+        let (game_port, chat_port, game_muted, chat_muted, game_pct, chat_pct, fec, duck_cfg) = {
             let c = state.config.lock().unwrap();
             (
-                c.target_ip.clone(),
                 c.game_port,
                 c.chat_port,
                 c.game_muted,
@@ -1185,15 +1402,15 @@ impl LocalMicMonitor {
         }
     }
 
-    fn write_mono_as_stereo(&self, mono: &[f32]) {
+    fn write_mono_as_stereo(&self, mono: &[f32]) -> usize {
         unsafe {
             let Ok(pad) = self.client.GetCurrentPadding() else {
-                return;
+                return 0;
             };
             let avail = self.buf_frames.saturating_sub(pad) as usize;
             let to_write = mono.len().min(avail);
             if to_write == 0 {
-                return;
+                return 0;
             }
             if let Ok(ptr) = self.render.GetBuffer(to_write as u32) {
                 let dst = std::slice::from_raw_parts_mut(ptr as *mut f32, to_write * 2);
@@ -1202,7 +1419,9 @@ impl LocalMicMonitor {
                     dst[i * 2 + 1] = s;
                 }
                 let _ = self.render.ReleaseBuffer(to_write as u32, 0);
+                return to_write;
             }
+            0
         }
     }
 }
@@ -1233,7 +1452,7 @@ fn run_mic_loop(state: Arc<SharedState>) {
     let mut pkt_buf = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 2);
     let mut prev_payload = Vec::with_capacity(FRAME_SAMPLES * 2);
     let mut fec_buf = Vec::with_capacity(HEADER_SIZE + FRAME_SAMPLES * 2);
-    let mut prev_mute_hk_down = false;
+    let mut prev_ptt_down = false;
 
     loop {
         poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer);
@@ -1372,36 +1591,18 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     monitor = None;
                 }
 
-                // Anti-cheat-safe toggle-mute hotkey edge detection
-                let (
-                    dev_now,
-                    target_ip,
-                    mic_port,
-                    mic_muted,
-                    mic_pct,
-                    fec,
-                    dsp_cfg,
-                    mute_hk_vk,
-                ) = {
-                    let mut c = state.config.lock().unwrap();
-                    let hk_down = is_vk_down(c.mic_mute_hotkey_vk);
-                    if hk_down && !prev_mute_hk_down {
-                        c.mic_muted = !c.mic_muted;
-                        c.save();
-                    }
-                    prev_mute_hk_down = hk_down;
+                let target_ip = state.effective_target_ip();
+                let (dev_now, mic_port, mic_muted, mic_pct, fec, dsp_cfg) = {
+                    let c = state.config.lock().unwrap();
                     (
                         c.mic_device_id.clone(),
-                        c.target_ip.clone(),
                         c.mic_port,
                         c.mic_muted,
                         c.mic_volume_pct,
                         c.fec_enabled,
                         c.mic_dsp.clone(),
-                        c.mic_mute_hotkey_vk,
                     )
                 };
-                let _ = mute_hk_vk;
                 if dev_now != selected_dev || mic_port != bound_port {
                     break;
                 }
@@ -1456,6 +1657,14 @@ fn run_mic_loop(state: Arc<SharedState>) {
                 let bus_gain = fader_pct_to_gain(mic_pct);
                 let ptt_down = is_vk_down(dsp_cfg.ptt_vk);
                 let ptm_down = is_vk_down(dsp_cfg.ptm_vk);
+                if dsp_cfg.input_mode == MicInputMode::PushToTalk && !mic_muted {
+                    if ptt_down && !prev_ptt_down {
+                        state.trigger_cue(CueKind::PttDown);
+                    } else if !ptt_down && prev_ptt_down {
+                        state.trigger_cue(CueKind::PttUp);
+                    }
+                }
+                prev_ptt_down = ptt_down;
                 let is_streaming_now = state.streaming.load(Ordering::Relaxed);
 
                 while fifo.len() >= FRAME_SAMPLES {

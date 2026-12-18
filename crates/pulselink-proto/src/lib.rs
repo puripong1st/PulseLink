@@ -9,9 +9,14 @@ pub const MAGIC_AUDIO: [u8; 4] = *b"PLK1";
 pub const MAGIC_HELLO: [u8; 4] = *b"PLKH";
 pub const MAGIC_PONG: [u8; 4] = *b"PLKP";
 pub const MAGIC_DISCOVER: [u8; 4] = *b"PLKD";
+pub const MAGIC_CAM: [u8; 4] = *b"PLKC";
 
 pub const HEADER_SIZE: usize = 16;
 pub const HELLO_SIZE: usize = 16;
+pub const CAM_HEADER_SIZE: usize = 20;
+
+pub const CAM_FLAG_PRIVACY_MUTED: u8 = 1 << 0;
+pub const CAM_FLAG_MIRROR: u8 = 1 << 1;
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 240; // 5.0 ms @ 48 kHz
 
@@ -380,6 +385,60 @@ impl JitterFecReceiver {
     }
 }
 
+/// Binary frame header for TCP camera bridge (`GET /stream/cam` on `:48280`).
+/// Total 20 bytes, followed immediately by `payload_len` bytes of MJPEG (or 0 bytes when privacy muted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CamFrameHeader {
+    pub flags: u8,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub sync_offset_ms: i16,
+    pub payload_len: u32,
+}
+
+impl CamFrameHeader {
+    #[inline]
+    pub fn encode(&self) -> [u8; CAM_HEADER_SIZE] {
+        let mut out = [0u8; CAM_HEADER_SIZE];
+        out[0..4].copy_from_slice(&MAGIC_CAM);
+        out[4] = self.flags;
+        out[5] = 0;
+        out[6..8].copy_from_slice(&self.width.to_le_bytes());
+        out[8..10].copy_from_slice(&self.height.to_le_bytes());
+        out[10..12].copy_from_slice(&self.fps.to_le_bytes());
+        out[12..14].copy_from_slice(&self.sync_offset_ms.to_le_bytes());
+        out[14..16].copy_from_slice(&0u16.to_le_bytes());
+        out[16..20].copy_from_slice(&self.payload_len.to_le_bytes());
+        out
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < CAM_HEADER_SIZE || buf[0..4] != MAGIC_CAM {
+            return None;
+        }
+        Some(Self {
+            flags: buf[4],
+            width: u16::from_le_bytes([buf[6], buf[7]]),
+            height: u16::from_le_bytes([buf[8], buf[9]]),
+            fps: u16::from_le_bytes([buf[10], buf[11]]),
+            sync_offset_ms: i16::from_le_bytes([buf[12], buf[13]]),
+            payload_len: u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]),
+        })
+    }
+
+    #[inline]
+    pub fn is_privacy_muted(&self) -> bool {
+        (self.flags & CAM_FLAG_PRIVACY_MUTED) != 0
+    }
+
+    #[inline]
+    pub fn is_mirrored(&self) -> bool {
+        (self.flags & CAM_FLAG_MIRROR) != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +481,22 @@ mod tests {
         assert_eq!(d.hostname, "GAMING-PC");
         assert_eq!(d.game_port, 48200);
         assert_eq!(d.web_port, 48280);
+    }
+
+    #[test]
+    fn test_cam_frame_header_roundtrip() {
+        let hdr = CamFrameHeader {
+            flags: CAM_FLAG_MIRROR,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            sync_offset_ms: -45,
+            payload_len: 42_310,
+        };
+        let enc = hdr.encode();
+        let dec = CamFrameHeader::decode(&enc).unwrap();
+        assert_eq!(dec, hdr);
+        assert!(dec.is_mirrored());
+        assert!(!dec.is_privacy_muted());
     }
 }

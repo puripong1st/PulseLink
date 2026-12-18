@@ -9,7 +9,9 @@
 //! - Peak Limiter (-1.5 dB ceiling)
 //! - Optional Auto-Ducking Sidechain Envelope (default OFF)
 
+use nnnoiseless::DenoiseState;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::f32::consts::PI;
 
 /// Convert linear amplitude [0..inf] to dB (clamped at -60 dB floor).
@@ -112,6 +114,66 @@ pub struct MicDspConfig {
     /// Peak Limiter
     pub limiter_enabled: bool,
     pub limiter_ceiling_db: f32,
+    /// Optional Pure-Rust AI Noise Suppression (RNNoise 48 kHz, ~10ms frame)
+    #[serde(default)]
+    pub rnnoise_enabled: bool,
+    /// 1-Click Voice Preset ID ("raw" | "broadcast" | "crisp" | "custom")
+    #[serde(default = "default_voice_preset")]
+    pub voice_preset: String,
+}
+
+fn default_voice_preset() -> String {
+    "broadcast".to_string()
+}
+
+impl MicDspConfig {
+    /// Apply a 1-click streamer voice preset while preserving input mode / hotkeys / RNNoise toggle.
+    pub fn apply_voice_preset(&mut self, preset: &str) {
+        match preset {
+            "raw" => {
+                self.voice_preset = "raw".to_string();
+                self.hpf_enabled = true;
+                self.eq_enabled = false;
+                self.eq_low_db = 0.0;
+                self.eq_mid_db = 0.0;
+                self.eq_high_db = 0.0;
+                self.comp_enabled = false;
+                self.limiter_enabled = true;
+                self.limiter_ceiling_db = -1.5;
+            }
+            "broadcast" => {
+                self.voice_preset = "broadcast".to_string();
+                self.hpf_enabled = true;
+                self.eq_enabled = true;
+                self.eq_low_db = 3.0;
+                self.eq_mid_db = -1.5;
+                self.eq_high_db = 2.0;
+                self.comp_enabled = true;
+                self.comp_threshold_db = -18.0;
+                self.comp_ratio = 3.0;
+                self.comp_makeup_db = 2.5;
+                self.limiter_enabled = true;
+                self.limiter_ceiling_db = -1.5;
+            }
+            "crisp" => {
+                self.voice_preset = "crisp".to_string();
+                self.hpf_enabled = true;
+                self.eq_enabled = true;
+                self.eq_low_db = -1.5;
+                self.eq_mid_db = 2.0;
+                self.eq_high_db = 3.5;
+                self.comp_enabled = true;
+                self.comp_threshold_db = -20.0;
+                self.comp_ratio = 3.5;
+                self.comp_makeup_db = 3.0;
+                self.limiter_enabled = true;
+                self.limiter_ceiling_db = -1.5;
+            }
+            _ => {
+                self.voice_preset = "custom".to_string();
+            }
+        }
+    }
 }
 
 impl Default for MicDspConfig {
@@ -138,6 +200,8 @@ impl Default for MicDspConfig {
             comp_makeup_db: 2.0,
             limiter_enabled: true,
             limiter_ceiling_db: -1.5,
+            rnnoise_enabled: false,
+            voice_preset: default_voice_preset(),
         }
     }
 }
@@ -277,6 +341,10 @@ pub struct MicDspProcessor {
     ptt_hold_samples: u32,
     comp_env: f32,
     lim_env: f32,
+    rnnoise: Box<DenoiseState<'static>>,
+    rn_in: Vec<f32>,
+    rn_out: VecDeque<f32>,
+    rn_was_enabled: bool,
 }
 
 impl MicDspProcessor {
@@ -296,6 +364,29 @@ impl MicDspProcessor {
             ptt_hold_samples: 0,
             comp_env: 0.0,
             lim_env: 1.0,
+            rnnoise: DenoiseState::new(),
+            rn_in: Vec::with_capacity(DenoiseState::FRAME_SIZE * 2),
+            rn_out: VecDeque::with_capacity(DenoiseState::FRAME_SIZE * 2),
+            rn_was_enabled: false,
+        }
+    }
+
+    fn apply_rnnoise_in_place(&mut self, samples: &mut [f32]) {
+        const FS: usize = DenoiseState::FRAME_SIZE; // 480 samples (10 ms @ 48 kHz)
+        // Scale [-1.0..1.0] -> i16 range [-32768..32767] required by RNNoise
+        for &s in samples.iter() {
+            self.rn_in.push((s * 32767.0).clamp(-32768.0, 32767.0));
+        }
+        let mut out_chunk = [0.0f32; FS];
+        while self.rn_in.len() >= FS {
+            let _vad = self.rnnoise.process_frame(&mut out_chunk, &self.rn_in[..FS]);
+            self.rn_in.drain(..FS);
+            for &y in &out_chunk {
+                self.rn_out.push_back((y / 32767.0).clamp(-1.0, 1.0));
+            }
+        }
+        for s in samples.iter_mut() {
+            *s = self.rn_out.pop_front().unwrap_or(0.0);
         }
     }
 
@@ -336,17 +427,34 @@ impl MicDspProcessor {
         let comp_att = (-1.0 / (0.006 * self.sr)).exp();
         let comp_rel = (-1.0 / (0.075 * self.sr)).exp();
 
-        // Measure pre-gate frame peak after input gain + HPF
-        let mut pre_peak = 0.0f32;
+        // Apply pre-gain + HPF first, then optional RNNoise AI suppression before measuring VAD peak
         for s in samples.iter_mut() {
             let mut x = *s * pre_gain;
             if cfg.hpf_enabled {
                 x = self.hpf.process(x);
             }
+            *s = x;
+        }
+
+        if cfg.rnnoise_enabled {
+            if !self.rn_was_enabled {
+                self.rn_in.clear();
+                self.rn_out.clear();
+                self.rn_was_enabled = true;
+            }
+            self.apply_rnnoise_in_place(samples);
+        } else if self.rn_was_enabled {
+            self.rn_in.clear();
+            self.rn_out.clear();
+            self.rn_was_enabled = false;
+        }
+
+        // Measure pre-gate frame peak after input gain + HPF (+ RNNoise if enabled)
+        let mut pre_peak = 0.0f32;
+        for &x in samples.iter() {
             if x.abs() > pre_peak {
                 pre_peak = x.abs();
             }
-            *s = x;
         }
         let input_db = linear_to_db(pre_peak);
 
@@ -484,6 +592,70 @@ impl AutoDucker {
     }
 }
 
+/// Subtle local-only headphone audio cues (excluded from OBS Game Bus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CueKind {
+    MicMuted,
+    MicUnmuted,
+    CamMuted,
+    CamUnmuted,
+    PttDown,
+    PttUp,
+}
+
+/// Pure-Rust 48 kHz sine/envelope cue synthesizer (zero external audio assets).
+pub fn synthesize_cue_48k(kind: CueKind, volume_pct: f32) -> Vec<f32> {
+    let gain = (volume_pct.clamp(0.0, 100.0) / 100.0) * 0.22;
+    if gain <= 0.0005 {
+        return Vec::new();
+    }
+    let sr = 48_000.0f32;
+    let push_tone = |out: &mut Vec<f32>, freq_hz: f32, dur_ms: f32, amp: f32| {
+        let n = ((dur_ms / 1000.0) * sr) as usize;
+        for i in 0..n {
+            let t = i as f32 / sr;
+            // Smooth Hann window prevents clicks/pops in headphones
+            let env = 0.5 * (1.0 - (2.0 * PI * i as f32 / n.max(1) as f32).cos());
+            out.push((2.0 * PI * freq_hz * t).sin() * env * amp);
+        }
+    };
+    let push_gap = |out: &mut Vec<f32>, dur_ms: f32| {
+        let n = ((dur_ms / 1000.0) * sr) as usize;
+        out.resize(out.len() + n, 0.0);
+    };
+
+    let mut out = Vec::with_capacity(8192);
+    match kind {
+        CueKind::MicMuted => {
+            push_tone(&mut out, 660.0, 52.0, gain);
+            push_gap(&mut out, 16.0);
+            push_tone(&mut out, 440.0, 72.0, gain);
+        }
+        CueKind::MicUnmuted => {
+            push_tone(&mut out, 440.0, 52.0, gain);
+            push_gap(&mut out, 16.0);
+            push_tone(&mut out, 660.0, 72.0, gain);
+        }
+        CueKind::CamMuted => {
+            push_tone(&mut out, 523.25, 55.0, gain * 0.95);
+            push_gap(&mut out, 18.0);
+            push_tone(&mut out, 349.23, 75.0, gain * 0.95);
+        }
+        CueKind::CamUnmuted => {
+            push_tone(&mut out, 349.23, 55.0, gain * 0.95);
+            push_gap(&mut out, 18.0);
+            push_tone(&mut out, 523.25, 75.0, gain * 0.95);
+        }
+        CueKind::PttDown => {
+            push_tone(&mut out, 880.0, 18.0, gain * 0.65);
+        }
+        CueKind::PttUp => {
+            push_tone(&mut out, 620.0, 18.0, gain * 0.55);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +703,76 @@ mod tests {
             g = ducker.step_5ms(&cfg, true);
         }
         assert!(g < 0.6 && g > 0.45);
+    }
+
+    #[test]
+    fn test_rnnoise_and_voice_presets_and_cues() {
+        let mut cfg = MicDspConfig::default();
+        cfg.apply_voice_preset("broadcast");
+        assert!(cfg.eq_enabled && cfg.comp_enabled);
+        cfg.apply_voice_preset("crisp");
+        assert!(cfg.eq_enabled && cfg.eq_high_db > 2.0);
+        cfg.apply_voice_preset("raw");
+        assert!(!cfg.eq_enabled && !cfg.comp_enabled);
+
+        // 1. Verify true 0-sample bypass latency when RNNoise is OFF
+        cfg.input_mode = MicInputMode::AlwaysOpen;
+        cfg.rnnoise_enabled = false;
+        cfg.hpf_enabled = false;
+        cfg.limiter_enabled = false;
+        let mut dsp_bypass = MicDspProcessor::new(48000);
+        // Warm up gate open
+        let mut warm = vec![0.1f32; 240];
+        for _ in 0..5 {
+            dsp_bypass.process_frame(&mut warm, &cfg, 1.0, false, false, false);
+        }
+        let mut impulse = vec![0.0f32; 240];
+        impulse[0] = 0.5;
+        dsp_bypass.process_frame(&mut impulse, &cfg, 1.0, false, false, false);
+        assert!(impulse[0] > 0.45, "Expected 0-sample latency impulse, got {}", impulse[0]);
+
+        // 2. Verify RNNoise actually suppresses steady broadband fan/hiss noise
+        cfg.rnnoise_enabled = true;
+        let mut dsp = MicDspProcessor::new(48000);
+        let mut seed: u32 = 0x1234_5678;
+        let mut out_rms_acc = 0.0f32;
+        let mut in_rms_acc = 0.0f32;
+        for iter in 0..80 {
+            let mut frame = vec![0.0f32; 240];
+            for s in &mut frame {
+                // Deterministic LCG white noise (~-28 dB) simulating steady fan hiss
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let n = ((seed >> 8) as f32 / 16777216.0) * 2.0 - 1.0;
+                *s = n * 0.04;
+            }
+            if iter >= 50 {
+                in_rms_acc += frame.iter().map(|x| x * x).sum::<f32>();
+            }
+            let telem = dsp.process_frame(&mut frame, &cfg, 1.0, false, false, false);
+            assert!(telem.input_db.is_finite());
+            assert!(frame.iter().all(|s| s.is_finite()));
+            if iter >= 50 {
+                out_rms_acc += frame.iter().map(|x| x * x).sum::<f32>();
+            }
+        }
+        assert!(
+            out_rms_acc < in_rms_acc * 0.35,
+            "Expected RNNoise to attenuate steady hiss (in={in_rms_acc}, out={out_rms_acc})"
+        );
+
+        // 3. Verify all 6 cue waveforms are finite, non-empty, and click-free
+        for kind in [
+            CueKind::MicMuted,
+            CueKind::MicUnmuted,
+            CueKind::CamMuted,
+            CueKind::CamUnmuted,
+            CueKind::PttDown,
+            CueKind::PttUp,
+        ] {
+            let cue = synthesize_cue_48k(kind, 50.0);
+            assert!(cue.len() >= 800, "Cue {:?} too short", kind);
+            assert!(cue.iter().all(|s| s.is_finite() && s.abs() <= 0.25));
+            assert!(cue[0].abs() < 0.01 && cue[cue.len() - 1].abs() < 0.01);
+        }
     }
 }

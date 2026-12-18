@@ -1,21 +1,18 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="th">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<meta name="theme-color" content="#070B12"/>
 <title>PulseLink Studio</title>
 <link rel="stylesheet" href="/fonts/sarabun.css"/>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23090e1a'/%3E%3Ccircle cx='14' cy='32' r='4' fill='none' stroke='%2338bdf8' stroke-width='2.5'/%3E%3Ccircle cx='50' cy='32' r='4' fill='none' stroke='%2322c55e' stroke-width='2.5'/%3E%3Cpath d='M18 32h4l4-12 5 24 5-27 5 24 4-9h1' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"/>
 <style>
   :root{
-    color-scheme: dark;
     --bg:#070B12;
     --surface:#0D1420;
     --elev:#131D2E;
-    --elev-hi:#19263C;
-    --border:#1C2940;
-    --border-hi:#2C4062;
+    --elev-hover:#1A273E;
+    --border:#1B283C;
+    --border-strong:#2A3D5B;
     --text:#F1F5F9;
     --muted:#94A3B8;
     --cyan:#38BDF8;
@@ -23,230 +20,392 @@
     --violet:#A78BFA;
     --amber:#F59E0B;
     --red:#EF4444;
-    --radius:14px;
-    --ease:cubic-bezier(0.2, 0.8, 0.2, 1);
+    --radius:12px;
+    --radius-sm:8px;
+    --ease:cubic-bezier(.2,.8,.2,1);
   }
   *{box-sizing:border-box}
-  html{background:var(--bg);overscroll-behavior:none}
-  body{
-    margin:0;
-    background:var(--bg);
-    color:var(--text);
+  html,body{
+    margin:0;padding:0;background:var(--bg);color:var(--text);
     font-family:"Sarabun","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
-    font-size:13.5px;
-    line-height:1.5;
-    -webkit-font-smoothing:antialiased;
-    padding:14px;
+    font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;
     overflow-x:hidden;
   }
-  ::selection{background:rgba(56,189,248,.32);color:#fff}
-  ::-webkit-scrollbar{width:8px;height:8px}
-  ::-webkit-scrollbar-track{background:var(--bg)}
-  ::-webkit-scrollbar-thumb{background:#1f2e47;border-radius:99px}
-  ::-webkit-scrollbar-thumb:hover{background:#31486d}
-
-  button,input,select{font-family:inherit;font-size:13px;color:var(--text)}
-  button{cursor:pointer;touch-action:manipulation;border:1px solid transparent;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;transition:background-color .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),transform .08s var(--ease)}
-  button:active{transform:scale(0.98)}
-  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   .num{font-variant-numeric:tabular-nums;line-height:1.2}
-  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  button,input,select{font-family:inherit;color:inherit}
+  button{cursor:pointer;border:none;background:none;transition:background .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
+  button:active{transform:scale(.98)}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 
-  .app{max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+  .app{max-width:1180px;margin:0 auto;padding:12px 14px 20px;display:flex;flex-direction:column;gap:12px}
 
   /* Header */
   .topbar{
-    display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 16px;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:10px 14px;
   }
-  .brand{display:flex;align-items:center;gap:11px;min-width:0}
+  .brand{display:flex;align-items:center;gap:10px;min-width:0}
   .brand-mark{
-    width:38px;height:38px;border-radius:10px;background:#09101D;border:1px solid var(--border-hi);
-    display:grid;place-items:center;flex-shrink:0;
+    width:36px;height:36px;border-radius:10px;flex-shrink:0;
+    background:linear-gradient(135deg,#0EA5E9 0%,#10B981 100%);
+    display:grid;place-items:center;padding:2px;
   }
-  .brand-title{font-size:18px;font-weight:700;letter-spacing:-0.02em;display:flex;align-items:center;gap:8px;line-height:1.2}
-  .ver-badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--elev);border:1px solid var(--border-hi);color:#BAE6FD}
-  .subtitle{font-size:12px;color:var(--muted);margin-top:1px}
+  .brand-mark-inner{width:100%;height:100%;border-radius:8px;background:#0B1120;display:grid;place-items:center}
+  .brand-title{font-size:16px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ver-badge{
+    font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;
+    background:rgba(56,189,248,.12);color:var(--cyan);border:1px solid rgba(56,189,248,.28);
+  }
+  .subtitle{font-size:12px;color:var(--muted)}
+  .top-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 
-  .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .seg-pill{display:inline-flex;background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:2px;gap:2px}
-  .seg-pill button{background:transparent;color:var(--muted);padding:5px 10px;border-radius:7px;font-size:12px;min-height:30px}
-  .seg-pill button.active{background:var(--elev-hi);color:var(--text);border-color:var(--border-hi)}
+  .seg-pill{
+    display:inline-flex;background:var(--bg);border:1px solid var(--border);
+    border-radius:8px;padding:2px;gap:2px;
+  }
+  .seg-pill button{
+    padding:4px 9px;border-radius:6px;font-size:12px;font-weight:600;color:var(--muted);min-height:26px;
+  }
+  .seg-pill button.active{background:var(--elev-hover);color:var(--text)}
 
-  .btn-primary{background:var(--emerald);color:#041A0C;padding:7px 14px;min-height:34px}
-  .btn-primary:hover{background:#34D372}
-  .btn-danger{background:var(--red);color:#fff;padding:7px 14px;min-height:34px}
-  .btn-danger:hover{background:#F87171}
-  .btn-cyan{background:var(--cyan);color:#041421;padding:7px 13px;min-height:34px}
-  .btn-cyan:hover{background:#7DD3FC}
-  .btn-ghost{background:var(--elev);border-color:var(--border);color:var(--text);padding:6px 11px;min-height:32px}
-  .btn-ghost:hover{background:var(--elev-hi);border-color:var(--border-hi)}
-  .btn-sm{padding:5px 9px;font-size:12px;min-height:28px}
+  .adv-pill{
+    display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;
+    border:1px solid var(--border);background:var(--bg);color:var(--muted);font-size:12px;font-weight:600;min-height:30px;
+  }
+  .adv-pill.on{background:rgba(167,139,250,.14);border-color:rgba(167,139,250,.48);color:#DDD6FE}
 
   .status-pill{
-    display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid transparent;
+    display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:99px;
+    font-size:12px;font-weight:700;border:1px solid var(--border);background:var(--bg);
   }
-  .status-pill.on{background:rgba(34,197,94,.14);color:#4ADE80;border-color:rgba(34,197,94,.38)}
-  .status-pill.off{background:rgba(239,68,68,.12);color:#FCA5A5;border-color:rgba(239,68,68,.35)}
-  .status-dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+  .status-dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .status-pill.live{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.12);color:#86EFAC}
+  .status-pill.live .status-dot{background:var(--emerald);box-shadow:0 0 8px var(--emerald)}
+  .status-pill.off{color:var(--muted)}
 
-  /* Update & Error Banners */
-  .banner{display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;font-size:13px}
+  .btn-primary{
+    display:inline-flex;align-items:center;gap:6px;padding:6px 13px;border-radius:8px;
+    font-size:13px;font-weight:700;min-height:32px;
+    background:var(--emerald);color:#04200E;
+  }
+  .btn-primary:hover{filter:brightness(1.07)}
+  .btn-primary.stop{background:rgba(239,68,68,.16);color:#FCA5A5;border:1px solid rgba(239,68,68,.48)}
+  .btn-primary.stop:hover{background:rgba(239,68,68,.24)}
+  .btn-ghost{
+    display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;
+    font-size:12.5px;font-weight:600;min-height:30px;
+    background:var(--elev);border:1px solid var(--border);color:var(--text);
+  }
+  .btn-ghost:hover{background:var(--elev-hover);border-color:var(--border-strong)}
+  .btn-ghost.active-red{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.55);color:#FCA5A5}
+  .btn-ghost.active-green{background:rgba(34,197,94,.15);border-color:rgba(34,197,94,.5);color:#86EFAC}
+  .btn-cyan{
+    display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:8px;
+    font-size:12.5px;font-weight:700;min-height:30px;
+    background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.48);color:#7DD3FC;
+  }
+  .btn-cyan:hover{background:rgba(56,189,248,.24)}
+  .btn-sm{padding:4px 9px;font-size:12px;min-height:28px}
+
+  /* 4-Tab Navigation Bar */
+  .tabbar{
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:5px;
+  }
+  .tab-btn{
+    display:flex;align-items:center;justify-content:center;gap:7px;
+    padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:700;
+    color:var(--muted);min-height:38px;white-space:nowrap;
+  }
+  .tab-btn:hover{color:var(--text);background:rgba(255,255,255,.03)}
+  .tab-btn.active{
+    background:var(--elev-hover);color:var(--text);
+    box-shadow:inset 0 0 0 1px rgba(56,189,248,.42);
+  }
+  .tab-btn.active svg{color:var(--cyan)}
+  .tab-badge{
+    width:7px;height:7px;border-radius:50%;background:var(--emerald);display:none;flex-shrink:0;
+  }
+  .tab-badge.show{display:inline-block}
+  .tab-badge.warn{background:var(--red)}
+  @media (max-width:460px){
+    .tab-btn{font-size:12px;padding:7px 4px;gap:4px}
+    .tab-btn svg{width:14px;height:14px}
+  }
+
+  /* Banners & Setup Checklist */
+  .banner{
+    display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    padding:10px 14px;border-radius:var(--radius);font-size:13px;
+  }
   .banner.show{display:flex}
-  .banner.update{background:rgba(56,189,248,.12);border:1px solid rgba(56,189,248,.42)}
-  .banner.error{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.42);color:#FECACA}
+  .banner.update{background:rgba(56,189,248,.10);border:1px solid rgba(56,189,248,.38);color:#BAE6FD}
+  .banner.error{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.45);color:#FECACA}
+
+  .checklist{
+    display:none;flex-direction:column;gap:8px;
+    background:linear-gradient(180deg,rgba(56,189,248,.07) 0%,rgba(13,20,32,.95) 100%);
+    border:1px solid rgba(56,189,248,.28);border-radius:var(--radius);padding:11px 14px;
+  }
+  .checklist.show{display:flex}
+  .checklist-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  @media (max-width:680px){.checklist-steps{grid-template-columns:1fr}}
+  .chk-item{
+    display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;
+    background:rgba(7,11,18,.65);border:1px solid var(--border);font-size:12.5px;color:var(--muted);
+  }
+  .chk-item.done{border-color:rgba(34,197,94,.42);color:#BBF7D0}
+  .chk-dot{
+    width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;
+    font-size:11px;font-weight:700;background:var(--elev);color:var(--muted);border:1px solid var(--border-strong);
+  }
+  .chk-item.done .chk-dot{background:var(--emerald);color:#04200E;border-color:var(--emerald)}
+
+  /* Tab Pages */
+  .tab-pane{display:none;flex-direction:column;gap:12px}
+  .tab-pane.active{display:flex}
+
+  .grid-2{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;align-items:start}
+  @media (max-width:880px){.grid-2{grid-template-columns:1fr}}
+  .grid-2-eq{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  @media (max-width:820px){.grid-2-eq{grid-template-columns:1fr}}
+  .stack{display:flex;flex-direction:column;gap:12px}
+
+  .panel{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:14px;min-width:0;
+  }
+  .panel-head{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+    margin-bottom:10px;
+  }
+  .panel-title{
+    font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:7px;margin:0;
+  }
+  .panel-desc{font-size:12.5px;color:var(--muted);margin:0 0 10px}
+
+  .adv-only{display:none}
+  body.adv-on .adv-only{display:block}
+  body.adv-on .adv-only.flex-row{display:flex}
 
   /* Quick Profiles Bar */
   .profile-bar{
-    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
-    background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 14px;
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:8px 12px;
   }
   .profile-list{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-  .prof-btn{background:var(--elev);border:1px solid var(--border);color:var(--muted);padding:5px 12px;border-radius:99px;font-size:12.5px}
-  .prof-btn:hover{color:var(--text);border-color:var(--border-hi)}
-  .prof-btn.active{background:rgba(56,189,248,.16);border-color:var(--cyan);color:#E0F2FE}
+  .profile-chip{
+    display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;
+    font-size:12.5px;font-weight:600;background:var(--elev);border:1px solid var(--border);color:var(--muted);
+    min-height:28px;
+  }
+  .profile-chip:hover{color:var(--text);border-color:var(--border-strong)}
+  .profile-chip.active{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.55);color:#E0F2FE}
+  .auto-badge{
+    display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;
+    background:rgba(167,139,250,.15);border:1px solid rgba(167,139,250,.45);
+    color:#DDD6FE;font-size:12px;font-weight:600;
+  }
 
-  /* Main Studio Layout */
-  .studio-grid{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);gap:12px;align-items:start}
-  @media (max-width:960px){.studio-grid{grid-template-columns:minmax(0,1fr)}}
-
-  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;min-width:0}
-  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
-  .panel-title{font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:8px;margin:0}
-  .panel-desc{font-size:12px;color:var(--muted);margin:0 0 10px 0}
-
-  /* 3 Vertical Channel Strips (Wave Link style) */
-  .buses-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:stretch}
-  @media (max-width:460px){.buses-grid{grid-template-columns:minmax(0,1fr)}}
+  /* 3-Bus Vertical Faders */
+  .buses-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  @media (max-width:420px){.buses-grid{gap:6px}}
   .bus-strip{
-    background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px 10px;
-    display:flex;flex-direction:column;align-items:center;gap:10px;min-width:0;
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;
+    padding:10px 8px;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;
   }
-  .bus-head{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:44px;text-align:center}
-  .bus-name{font-size:12.5px;font-weight:700;line-height:1.25}
-  .bus-port{font-size:11px;color:var(--muted);background:var(--surface);border:1px solid var(--border);padding:1px 7px;border-radius:6px}
-
-  .fader-stage{display:flex;align-items:center;justify-content:center;gap:12px;height:164px;width:100%;padding:4px 0;margin-top:auto}
-  /* Custom vertical range fader */
-  .v-slider-wrap{position:relative;width:34px;height:152px;display:flex;align-items:center;justify-content:center}
-  .v-slider{
-    -webkit-appearance:none;appearance:none;
-    width:152px;height:8px;border-radius:99px;background:#172236;border:1px solid var(--border-hi);
-    transform:rotate(-90deg);cursor:pointer;margin:0;
+  .bus-head{width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
+  .bus-name{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .bus-port{font-size:10.5px;color:var(--muted)}
+  .fader-stage{display:flex;align-items:center;justify-content:center;gap:8px;height:152px;width:100%}
+  .v-slider-wrap{position:relative;width:30px;height:146px;display:flex;align-items:center;justify-content:center}
+  input[type=range].v-slider{
+    -webkit-appearance:none;appearance:none;width:144px;height:6px;
+    transform:rotate(-90deg);background:var(--elev-hover);border-radius:99px;outline:none;cursor:pointer;
   }
-  .v-slider::-webkit-slider-thumb{
-    -webkit-appearance:none;width:18px;height:26px;border-radius:6px;background:#E2E8F0;
-    border:2px solid var(--accent, var(--cyan));cursor:ns-resize;
+  input[type=range].v-slider::-webkit-slider-thumb{
+    -webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+    background:#F8FAFC;border:2px solid var(--cyan);box-shadow:0 1px 6px rgba(0,0,0,.55);cursor:pointer;
   }
-  .v-slider.cyan{--accent:var(--cyan)}
-  .v-slider.violet{--accent:var(--violet)}
-  .v-slider.emerald{--accent:var(--emerald)}
-
-  /* Vertical LED VU Meter */
-  .v-vu{
-    width:12px;height:152px;border-radius:99px;background:#090F1A;border:1px solid var(--border);
-    position:relative;overflow:hidden;display:flex;flex-direction:column-reverse;
-  }
-  .v-vu-fill{
-    width:100%;height:0%;border-radius:99px;
-    background:linear-gradient(0deg,#22C55E 0%,#4ADE80 62%,#F59E0B 82%,#EF4444 100%);
-    transition:height 55ms linear;
-  }
+  input[type=range].v-slider.violet::-webkit-slider-thumb{border-color:var(--violet)}
+  input[type=range].v-slider.emerald::-webkit-slider-thumb{border-color:var(--emerald)}
+  .v-vu{width:10px;height:144px;border-radius:99px;background:#0B1220;border:1px solid var(--border);overflow:hidden;display:flex;align-items:flex-end}
+  .v-vu-fill{width:100%;height:0%;border-radius:99px;background:linear-gradient(to top,var(--emerald) 0%,var(--emerald) 65%,var(--amber) 86%,var(--red) 100%);transition:height 55ms linear}
 
   .num-input{
-    width:78px;text-align:center;background:var(--surface);border:1px solid var(--border-hi);
-    border-radius:8px;padding:4px 6px;font-weight:700;font-size:12.5px;
+    width:74px;padding:4px 6px;border-radius:6px;text-align:center;font-size:12.5px;font-weight:700;
+    background:var(--elev);border:1px solid var(--border);color:var(--text);
   }
-  .num-input:hover{border-color:var(--cyan)}
-  .mute-btn{width:100%;min-height:32px;font-size:12px}
-  .mute-btn.live{background:var(--elev);border-color:var(--border-hi);color:#E2E8F0}
-  .mute-btn.muted{background:rgba(239,68,68,.18);border-color:rgba(239,68,68,.55);color:#FCA5A5}
+  .num-input:focus{border-color:var(--cyan);background:#0F1A2C}
 
-  /* App Matrix */
-  .app-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+  .mute-btn{
+    width:100%;padding:5px 8px;border-radius:7px;font-size:12px;font-weight:700;min-height:28px;
+    border:1px solid var(--border);background:var(--elev);color:var(--text);
+  }
+  .mute-btn.live{border-color:rgba(34,197,94,.42);color:#86EFAC;background:rgba(34,197,94,.10)}
+  .mute-btn.muted{border-color:rgba(239,68,68,.55);color:#FCA5A5;background:rgba(239,68,68,.16)}
+
+  /* Per-App Matrix */
+  .app-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   .txt-input,select{
-    background:var(--bg);border:1px solid var(--border-hi);color:var(--text);
-    border-radius:8px;padding:6px 10px;min-height:34px;width:100%;min-width:0;
+    background:var(--bg);border:1px solid var(--border);border-radius:8px;
+    padding:6px 10px;font-size:13px;color:var(--text);min-height:34px;
   }
-  select option{background:#0D1420;color:#F1F5F9}
-  .chip-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-  .chip-btn{background:var(--bg);border:1px solid var(--border);color:#BAE6FD;padding:3px 10px;border-radius:99px;font-size:11.5px;min-height:26px}
-  .chip-btn:hover{border-color:var(--cyan);color:#fff}
+  select{cursor:pointer;max-width:100%}
+  .txt-input:focus,select:focus{border-color:var(--cyan)}
+  .chip-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .chip-btn{
+    padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:600;
+    background:var(--elev);border:1px solid var(--border);color:var(--muted);
+  }
+  .chip-btn:hover{color:var(--text);border-color:var(--cyan)}
 
-  .app-list{display:flex;flex-direction:column;gap:8px}
+  .app-list{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;padding-right:2px}
   .app-row{
-    display:flex;flex-direction:column;gap:8px;min-width:0;
-    padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:11px;
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;
+    padding:9px 10px;display:flex;flex-direction:column;gap:8px;
   }
-  .app-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
-  .app-row.route-chat{border-color:rgba(167,139,250,.48)}
-  .app-row.route-private{border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.05)}
+  .app-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .app-ident{display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 150px}
+  .app-icon{width:26px;height:26px;border-radius:6px;object-fit:contain;flex-shrink:0;background:var(--elev);padding:2px}
+  .app-icon-fb{width:26px;height:26px;border-radius:6px;flex-shrink:0;background:var(--elev);display:grid;place-items:center;color:var(--cyan)}
+  .app-name{font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .live-tag{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:99px;background:rgba(34,197,94,.14);color:#86EFAC;border:1px solid rgba(34,197,94,.38)}
+  .idle-tag{font-size:10.5px;padding:1px 6px;border-radius:99px;background:var(--elev);color:var(--muted)}
 
-  .app-id{display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 130px}
-  .app-ico{width:26px;height:26px;border-radius:6px;background:var(--elev);border:1px solid var(--border);display:grid;place-items:center;flex-shrink:0;overflow:hidden}
-  .app-ico img{width:22px;height:22px;object-fit:contain;display:block}
-  .app-name{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .live-tag{font-size:10px;font-weight:700;padding:1px 6px;border-radius:5px;background:rgba(34,197,94,.16);color:#4ADE80;flex-shrink:0}
-  .idle-tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:5px;background:var(--elev);color:var(--muted);flex-shrink:0}
+  .route-seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:2px;gap:2px}
+  .route-seg button{padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:700;color:var(--muted);min-height:24px}
+  .route-seg button.r-game.on{background:rgba(56,189,248,.18);color:#7DD3FC}
+  .route-seg button.r-chat.on{background:rgba(167,139,250,.22);color:#DDD6FE}
+  .route-seg button.r-private.on{background:rgba(239,68,68,.20);color:#FCA5A5}
 
-  .app-vol-ctrl{display:flex;align-items:center;gap:8px;width:100%}
-  .h-slider{
-    -webkit-appearance:none;appearance:none;width:100%;min-width:60px;height:6px;border-radius:99px;
-    background:#172236;border:1px solid var(--border-hi);cursor:pointer;
+  .app-vol-row{display:flex;align-items:center;gap:8px}
+  input[type=range].h-slider{
+    -webkit-appearance:none;appearance:none;height:5px;border-radius:99px;
+    background:var(--elev-hover);outline:none;cursor:pointer;
   }
-  .h-slider::-webkit-slider-thumb{
-    -webkit-appearance:none;width:15px;height:15px;border-radius:50%;background:var(--cyan);border:2px solid #070B12;
+  input[type=range].h-slider::-webkit-slider-thumb{
+    -webkit-appearance:none;width:15px;height:15px;border-radius:50%;
+    background:#F8FAFC;border:2px solid var(--cyan);cursor:pointer;
   }
-  .route-seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:2px;gap:2px;flex-wrap:wrap;max-width:100%}
-  .route-seg button{background:transparent;color:var(--muted);padding:4px 9px;border-radius:6px;font-size:11.5px;min-height:26px}
-  .route-seg button.r-game{background:rgba(56,189,248,.18);color:#7DD3FC;border-color:rgba(56,189,248,.45)}
-  .route-seg button.r-chat{background:rgba(167,139,250,.18);color:#DDD6FE;border-color:rgba(167,139,250,.48)}
-  .route-seg button.r-priv{background:rgba(239,68,68,.20);color:#FCA5A5;border-color:rgba(239,68,68,.5)}
 
-  /* Mic DSP & Threshold Panel */
-  .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+  /* Mic Voice Presets & RNNoise */
+  .preset-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}
+  @media (max-width:520px){.preset-grid{grid-template-columns:1fr}}
+  .preset-card{
+    text-align:left;padding:10px 11px;border-radius:10px;
+    background:var(--bg);border:1px solid var(--border);
+    display:flex;flex-direction:column;gap:2px;
+  }
+  .preset-card:hover{border-color:var(--border-strong);background:#0F1827}
+  .preset-card.active{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.6)}
+  .preset-card strong{font-size:13px;color:var(--text)}
+  .preset-card span{font-size:11.5px;color:var(--muted)}
+
+  .toggle-card{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:11px 12px;
+    margin-bottom:10px;cursor:pointer;
+  }
+  .toggle-card.on{border-color:rgba(34,197,94,.48);background:rgba(34,197,94,.07)}
+  .toggle-switch{
+    width:42px;height:24px;border-radius:99px;background:var(--elev-hover);
+    border:1px solid var(--border-strong);position:relative;flex-shrink:0;transition:background .18s var(--ease);
+  }
+  .toggle-switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+    background:#CBD5E1;transition:transform .18s var(--ease),background .18s var(--ease);
+  }
+  .toggle-card.on .toggle-switch{background:var(--emerald);border-color:var(--emerald)}
+  .toggle-card.on .toggle-switch::after{transform:translateX(18px);background:#04200E}
+
+  /* Field & DSP Controls */
   .field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  @media (max-width:520px){.field-grid{grid-template-columns:minmax(0,1fr)}}
-  .fld{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
-
-  /* Interactive Discord-style Input Threshold Bar */
-  .vad-box{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:11px 12px}
-  .vad-bar{
-    position:relative;height:22px;border-radius:99px;background:#0A111D;border:1px solid var(--border-hi);
-    overflow:hidden;cursor:ew-resize;margin:8px 0;user-select:none;
-  }
-  .vad-level{height:100%;width:0%;background:#334155;transition:width 45ms linear,background-color 80ms linear}
-  .vad-level.open{background:var(--emerald)}
-  .vad-marker{
-    position:absolute;top:0;bottom:0;width:3px;background:#F8FAFC;pointer-events:none;
-  }
-  .vad-zone{
-    position:absolute;top:0;bottom:0;left:0;background:rgba(245,158,11,.14);border-right:2px solid var(--amber);pointer-events:none;
-  }
-
-  /* DSP Toggle Rows */
-  .dsp-card{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:10px 12px;display:flex;flex-direction:column;gap:9px;min-width:0}
-  .dsp-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
-  .switch-lbl{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;font-size:13px;user-select:none;max-width:100%}
-  .switch-lbl input{width:16px;height:16px;accent-color:var(--cyan);cursor:pointer;flex-shrink:0}
-  .eq-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;transition:opacity 140ms ease}
-  .eq-grid.is-disabled{opacity:.45;pointer-events:none}
-  @media (max-width:520px){.eq-grid{grid-template-columns:minmax(0,1fr)}}
-  .mini-ctrl{display:flex;flex-direction:column;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:8px;min-width:0}
-  .mini-ctrl-top{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+  @media (max-width:560px){.field-grid{grid-template-columns:1fr}}
+  .fld{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .fld label,.fld > span{font-size:12px;font-weight:600;color:var(--muted)}
 
   .key-btn{
-    min-width:96px;background:var(--surface);border:1px solid var(--border-hi);color:#E0F2FE;
-    padding:6px 10px;border-radius:8px;font-weight:700;font-size:12.5px;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    padding:6px 12px;border-radius:8px;min-height:34px;font-size:13px;font-weight:700;
+    background:var(--elev);border:1px solid var(--border-strong);color:var(--cyan);
   }
-  .key-btn.recording{border-color:var(--amber);background:rgba(245,158,11,.16);color:#FDE68A}
+  .key-btn.recording{background:rgba(245,158,11,.18);border-color:var(--amber);color:#FDE68A}
 
-  /* Companion & Network */
-  .bottom-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-  @media (max-width:860px){.bottom-grid{grid-template-columns:minmax(0,1fr)}}
-  .ports-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
-  .ports-grid input{padding:6px 6px;text-align:center}
-  .peer-chip{
+  /* Discord-style Voice Activity Threshold Bar */
+  .vad-box{
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;
+    display:flex;flex-direction:column;gap:8px;margin-bottom:10px;
+  }
+  .vad-bar{
+    position:relative;height:24px;border-radius:7px;background:#0B1220;
+    border:1px solid var(--border);overflow:hidden;cursor:ew-resize;user-select:none;
+  }
+  .vad-level{position:absolute;inset:0 auto 0 0;width:0%;background:linear-gradient(90deg,#334155 0%,#475569 100%);transition:width 45ms linear}
+  .vad-level.open{background:linear-gradient(90deg,#16A34A 0%,#22C55E 75%,#F59E0B 100%)}
+  .vad-zone{position:absolute;top:0;bottom:0;left:0;background:rgba(239,68,68,.10);border-right:2px solid var(--amber);pointer-events:none}
+  .vad-marker{
+    position:absolute;top:2px;bottom:2px;width:10px;margin-left:-5px;border-radius:4px;
+    background:#F8FAFC;border:2px solid var(--amber);box-shadow:0 0 8px rgba(0,0,0,.6);pointer-events:none;
+  }
+
+  .dsp-card{
+    background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:11px 12px;
+    display:flex;flex-direction:column;gap:10px;
+  }
+  .dsp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .switch-lbl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer}
+  .switch-lbl input[type=checkbox]{width:16px;height:16px;accent-color:var(--cyan);cursor:pointer}
+  .eq-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  @media (max-width:480px){.eq-grid{grid-template-columns:1fr}}
+  .mini-ctrl{
+    background:var(--surface);border:1px solid var(--border);border-radius:8px;
+    padding:7px 8px;display:flex;flex-direction:column;gap:5px;
+  }
+  .mini-ctrl-top{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+
+  /* Camera Preview Stage */
+  .cam-stage{
+    position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;
+    background:#05080F;border:1px solid var(--border);display:grid;place-items:center;
+  }
+  .cam-stage img{
+    width:100%;height:100%;object-fit:cover;display:none;
+  }
+  .cam-stage img.show{display:block}
+  .cam-stage img.mirrored{transform:scaleX(-1)}
+  .cam-placeholder{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    color:var(--muted);text-align:center;padding:18px;font-size:13px;
+  }
+  .cam-hud{
+    position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;
+    pointer-events:none;
+  }
+  .hud-pill{
+    padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:700;
+    background:rgba(7,11,18,.80);border:1px solid rgba(255,255,255,.12);color:var(--text);
+    backdrop-filter:blur(6px);
+  }
+  .hud-pill.live{border-color:rgba(34,197,94,.55);color:#86EFAC}
+  .hud-pill.muted{border-color:rgba(239,68,68,.55);color:#FCA5A5}
+  .tip-box{
+    display:flex;align-items:flex-start;gap:8px;padding:9px 11px;border-radius:8px;
+    background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.26);
+    font-size:12.5px;color:#BAE6FD;margin-top:10px;
+  }
+
+  /* Rules List */
+  .rule-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .rule-item{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+    padding:7px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);
+  }
+  .ports-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .peer-pill{
     display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
     background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.4);color:#86EFAC;font-size:12px;
   }
@@ -258,7 +417,7 @@
   .footer-bar a:hover{text-decoration:underline}
 
   @media (prefers-reduced-motion:reduce){
-    *,*::before,*::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}
+    *,*::before,*::after{transition-duration:.01ms !important;animation-duration:.01ms !important}
   }
 </style>
 </head>
@@ -268,19 +427,25 @@
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
-          <circle cx="13" cy="32" r="4.5" stroke="#38BDF8" stroke-width="2.6"/>
-          <circle cx="51" cy="32" r="4.5" stroke="#22C55E" stroke-width="2.6"/>
-          <path d="M18 32h4l4-13 5 26 5-28 5 24 4-9h1.5" stroke="#38BDF8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+        <div class="brand-mark-inner">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <circle cx="13" cy="32" r="4.5" stroke="#38BDF8" stroke-width="3"/>
+            <circle cx="51" cy="32" r="4.5" stroke="#22C55E" stroke-width="3"/>
+            <path d="M18 32h4l4-13 5 26 5-28 5 24 4-9h1.5" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
       </div>
       <div>
-        <div class="brand-title"><span translate="no">PulseLink Studio</span> <span class="ver-badge num" id="verBadge">v1.0.0</span></div>
-        <div class="subtitle" data-i18n="subtitle">Zero-Lag Dual-PC Studio Audio • 48 kHz 5 ms PCM</div>
+        <div class="brand-title"><span translate="no">PulseLink Studio</span> <span class="ver-badge num" id="verBadge">v2.0.0</span></div>
+        <div class="subtitle" data-i18n="subtitle">Zero-Lag Dual-PC Audio &amp; Camera Studio</div>
       </div>
     </div>
 
     <div class="top-actions">
+      <button type="button" id="advBtn" class="adv-pill" onclick="toggleAdvanced()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span data-i18n="adv_mode">Advanced</span>
+      </button>
       <div class="seg-pill" role="group" aria-label="Volume Unit">
         <button type="button" id="unitPct" onclick="setUnit('pct')">%</button>
         <button type="button" id="unitDb" onclick="setUnit('db')">dB</button>
@@ -291,17 +456,17 @@
       </div>
       <span id="livePill" class="status-pill off" aria-live="polite"><span class="status-dot"></span><span id="liveTxt">STOPPED</span></span>
       <button type="button" id="streamBtn" class="btn-primary" onclick="toggleStream()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
         <span id="streamBtnTxt">Start</span>
       </button>
       <button type="button" id="updBtn" class="btn-ghost btn-sm" onclick="checkUpdate()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        <span id="updBtnTxt">Check Update</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        <span id="updBtnTxt">Updates</span>
       </button>
     </div>
   </header>
 
-  <!-- Update & Error Live Banners -->
+  <!-- Live Update & Error Banners -->
   <div id="updBanner" class="banner update" role="status" aria-live="polite">
     <div>
       <strong id="updTitle"></strong>
@@ -314,30 +479,70 @@
   </div>
   <div id="errBanner" class="banner error" role="alert" aria-live="assertive"></div>
 
-  <!-- Quick Profiles -->
-  <section class="profile-bar" aria-label="Quick Profiles">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <span style="font-size:12px;font-weight:700;color:var(--muted)" data-i18n="profiles_label">Quick Profiles</span>
-      <div id="profileList" class="profile-list"></div>
+  <!-- Auto-Hiding 3-Step Setup Checklist -->
+  <section id="setupChecklist" class="checklist" aria-label="Quick Start Checklist">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <strong style="font-size:13px;color:#BAE6FD" data-i18n="check_title">Quick Start (3 Steps)</strong>
+      <button type="button" class="btn-ghost btn-sm" onclick="dismissChecklist()" data-i18n="check_dismiss">Hide</button>
     </div>
-    <span class="subtitle num" id="modeBadge">-</span>
+    <div class="checklist-steps">
+      <div id="chkStep1" class="chk-item"><span class="chk-dot">1</span><span data-i18n="check_step1">Auto-discover OBS PC on LAN</span></div>
+      <div id="chkStep2" class="chk-item"><span class="chk-dot">2</span><span data-i18n="check_step2">Verify Mic / Camera ready</span></div>
+      <div id="chkStep3" class="chk-item"><span class="chk-dot">3</span><span data-i18n="check_step3">Click Start Stream above</span></div>
+    </div>
   </section>
 
-  <!-- Main Studio Grid: Left = 3-Bus Faders + App Router, Right = Pro Mic Studio + Auto-Ducking -->
-  <main class="studio-grid">
-    <!-- Left Column: 3 Master Bus Strips + App Matrix -->
-    <div class="stack">
+  <!-- 4-Tab Primary Navigation -->
+  <nav class="tabbar" role="tablist" aria-label="Studio Sections">
+    <button type="button" id="tabBtn-mixer" class="tab-btn active" role="tab" aria-selected="true" onclick="switchTab('mixer')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+      <span data-i18n="tab_mixer">Mixer &amp; Apps</span>
+    </button>
+    <button type="button" id="tabBtn-mic" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('mic')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+      <span data-i18n="tab_mic">Mic</span>
+      <span id="micTabDot" class="tab-badge"></span>
+    </button>
+    <button type="button" id="tabBtn-camera" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('camera')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      <span data-i18n="tab_camera">Camera</span>
+      <span id="camTabDot" class="tab-badge"></span>
+    </button>
+    <button type="button" id="tabBtn-setup" class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('setup')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      <span data-i18n="tab_setup">Setup</span>
+    </button>
+  </nav>
+
+  <!-- ====================================================================== -->
+  <!-- TAB 1: MIXER & APPS -->
+  <!-- ====================================================================== -->
+  <div id="pane-mixer" class="tab-pane active">
+    <section class="profile-bar" aria-label="Quick Profiles">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12px;font-weight:700;color:var(--muted)" data-i18n="profiles_label">Quick Profiles</span>
+        <div id="profileList" class="profile-list"></div>
+        <button type="button" class="btn-ghost btn-sm" onclick="createNewProfile()" data-i18n="btn_new_profile">+ New</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span id="autoGameBadge" class="auto-badge" style="display:none"></span>
+        <button type="button" class="btn-ghost btn-sm" onclick="renameActiveProfile()" data-i18n="btn_rename">Rename</button>
+        <button type="button" id="delProfBtn" class="btn-ghost btn-sm" onclick="deleteActiveProfile()" data-i18n="btn_delete">Delete</button>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <!-- 3-Bus Master Mixer -->
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
             <span>3-Bus Master Mixer</span>
           </h2>
           <span class="subtitle num" id="obsPeerLbl">-</span>
         </div>
 
         <div class="buses-grid">
-          <!-- Game Bus -->
           <div class="bus-strip">
             <div class="bus-head">
               <span class="bus-name" style="color:var(--cyan)" data-i18n="bus_game">Game Bus</span>
@@ -355,7 +560,6 @@
             <button type="button" id="muteGameBtn" class="mute-btn live" onclick="toggleMute('game')"></button>
           </div>
 
-          <!-- Chat Bus -->
           <div class="bus-strip">
             <div class="bus-head">
               <span class="bus-name" style="color:var(--violet)" data-i18n="bus_chat">Chat Bus</span>
@@ -373,7 +577,6 @@
             <button type="button" id="muteChatBtn" class="mute-btn live" onclick="toggleMute('chat')"></button>
           </div>
 
-          <!-- Mic Bus -->
           <div class="bus-strip">
             <div class="bus-head">
               <span class="bus-name" style="color:var(--emerald)" data-i18n="bus_mic">Gaming Mic</span>
@@ -401,11 +604,12 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
             <span data-i18n="section_apps">Per-App Audio Router</span>
           </h2>
+          <span class="subtitle num" id="modeBadge">-</span>
         </div>
         <p class="panel-desc" data-i18n="apps_desc"></p>
 
         <div class="app-toolbar">
-          <input id="manualExe" class="txt-input" type="text" autocomplete="off" spellcheck="false" style="flex:1;min-width:160px"
+          <input id="manualExe" class="txt-input" type="text" autocomplete="off" spellcheck="false" style="flex:1;min-width:150px"
                  data-i18n-placeholder="add_exe_placeholder" onkeydown="if(event.key==='Enter')addManualApp()"/>
           <button type="button" class="btn-ghost" onclick="addManualApp()" data-i18n="btn_add">Add</button>
         </div>
@@ -419,206 +623,449 @@
         <div id="appList" class="app-list"></div>
       </section>
     </div>
+  </div>
 
-    <!-- Right Column: Pro Mic Studio + Auto-Ducking -->
-    <div class="stack">
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-            <span data-i18n="section_mic">Gaming PC Microphone &amp; 0-ms DSP</span>
-          </h2>
-          <button type="button" id="micTestBtn" class="btn-ghost btn-sm" onclick="toggleMicTest()">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
-            <span id="micTestTxt">Mic Test</span>
-          </button>
-        </div>
+  <!-- ====================================================================== -->
+  <!-- TAB 2: MICROPHONE & 1-CLICK PRESETS / RNNOISE -->
+  <!-- ====================================================================== -->
+  <div id="pane-mic" class="tab-pane">
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          <span data-i18n="section_mic">Gaming Mic &amp; 1-Click Voice Presets</span>
+        </h2>
+        <button type="button" id="micTestBtn" class="btn-ghost btn-sm" onclick="toggleMicTest()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          <span id="micTestTxt">Mic Test</span>
+        </button>
+      </div>
 
-        <div class="field-grid" style="margin-bottom:10px">
+      <div class="field-grid" style="margin-bottom:12px">
+        <label class="fld">
+          <span data-i18n="mic_device">Microphone Input</span>
+          <select id="micSelect" onchange="patchConfig({mic_device_id:this.value})"></select>
+        </label>
+        <label class="fld">
+          <span data-i18n="mic_mode_label">Input Mode</span>
+          <select id="micModeSelect" onchange="updateMicDsp({input_mode:this.value})">
+            <option value="push_to_talk" data-i18n="mode_ptt">Push-to-Talk (PTT)</option>
+            <option value="always_open" data-i18n="mode_always">Open Mic — Always Open</option>
+            <option value="voice_activity" data-i18n="mode_vad">Open Mic — Input Threshold</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- PTT Controls -->
+      <div id="pttBox" class="dsp-card" style="margin-bottom:10px;display:none">
+        <div class="field-grid">
+          <div class="fld">
+            <span data-i18n="ptt_key">PTT Key (Default N)</span>
+            <button type="button" id="pttKeyBtn" class="key-btn" onclick="startKeyBind('ptt')">N</button>
+          </div>
           <label class="fld">
-            <span data-i18n="mic_device">Microphone Input</span>
-            <select id="micSelect" onchange="patchConfig({mic_device_id:this.value})"></select>
+            <span data-i18n="ptt_hold">Release Delay (ms)</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="pttHoldRange" class="h-slider" style="flex:1" type="range" min="0" max="500" step="10" oninput="updateMicDsp({ptt_release_ms:+this.value})"/>
+              <input id="pttHoldNum" class="num-input num" style="width:66px" type="number" min="0" max="500" step="10" onchange="updateMicDsp({ptt_release_ms:+this.value})"/>
+            </div>
           </label>
+        </div>
+      </div>
+
+      <!-- Visual Input Threshold Bar -->
+      <div id="vadBox" class="vad-box" style="display:none">
+        <div class="dsp-row">
+          <strong style="font-size:12.5px" data-i18n="vad_label">Input Sensitivity Threshold</strong>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span id="vadGateBadge" class="idle-tag">Gated</span>
+            <input id="vadThreshNum" class="num-input num" style="width:74px" type="number" min="-60" max="0" step="0.5" aria-label="Threshold dB"
+                   onchange="updateMicDsp({threshold_db:+this.value})"/>
+          </div>
+        </div>
+        <div id="vadBar" class="vad-bar" role="slider" tabindex="0" aria-label="Voice Activity Threshold" aria-valuemin="-60" aria-valuemax="0"
+             onmousedown="startVadDrag(event)" onkeydown="onVadKey(event)">
+          <div id="vadLevel" class="vad-level"></div>
+          <div id="vadZone" class="vad-zone"></div>
+          <div id="vadMarker" class="vad-marker"></div>
+        </div>
+        <div class="dsp-row">
+          <span class="subtitle" data-i18n="vad_hint"></span>
+          <span class="subtitle num" id="vadLiveDb">-60.0 dB</span>
+        </div>
+      </div>
+
+      <!-- 1-Click Voice Presets -->
+      <div class="fld" style="margin-bottom:6px"><span data-i18n="voice_preset_label">1-Click Voice Presets</span></div>
+      <div class="preset-grid">
+        <button type="button" id="vp-raw" class="preset-card" onclick="applyVoicePreset('raw')">
+          <strong data-i18n="preset_raw">Natural (Raw)</strong>
+          <span data-i18n="preset_raw_sub">Clean voice + limiter</span>
+        </button>
+        <button type="button" id="vp-broadcast" class="preset-card" onclick="applyVoicePreset('broadcast')">
+          <strong data-i18n="preset_broadcast">Broadcast Warm</strong>
+          <span data-i18n="preset_broadcast_sub">Rich, warm, consistent</span>
+        </button>
+        <button type="button" id="vp-crisp" class="preset-card" onclick="applyVoicePreset('crisp')">
+          <strong data-i18n="preset_crisp">Crisp Vocal</strong>
+          <span data-i18n="preset_crisp_sub">Clear presence, cuts mud</span>
+        </button>
+      </div>
+
+      <!-- 1-Click AI Noise Suppression (RNNoise) -->
+      <div id="rnnoiseCard" class="toggle-card" role="switch" tabindex="0" aria-checked="false" onclick="toggleRnnoise()" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleRnnoise()}">
+        <div>
+          <strong style="font-size:13.5px" data-i18n="rnnoise_title">AI Noise Suppression (RNNoise)</strong>
+          <div class="subtitle" data-i18n="rnnoise_desc"></div>
+        </div>
+        <div class="toggle-switch" aria-hidden="true"></div>
+      </div>
+
+      <!-- Hotkeys: Push-to-Mute & Toggle Mute -->
+      <div class="dsp-card">
+        <div class="field-grid">
+          <div class="fld">
+            <span data-i18n="mute_hk">Toggle Mute Hotkey</span>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="muteHkBtn" class="key-btn" style="flex:1" onclick="startKeyBind('mute')">Unbound</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="clearKeyBind('mute')" data-i18n="btn_clear">Clear</button>
+            </div>
+          </div>
+          <div class="fld">
+            <span data-i18n="ptm_key">Push-to-Mute Key</span>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="ptmKeyBtn" class="key-btn" style="flex:1" onclick="startKeyBind('ptm')">Unbound</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="clearKeyBind('ptm')" data-i18n="btn_clear">Clear</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Advanced Mic DSP & Auto-Ducking (Hidden in Simple Mode!) -->
+    <section class="panel adv-only">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2" aria-hidden="true"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+          <span data-i18n="section_mic_adv">Advanced DSP Chain</span>
+        </h2>
+      </div>
+
+      <div class="grid-2-eq">
+        <div class="dsp-card">
           <label class="fld">
-            <span data-i18n="mic_mode_label">Input Mode</span>
-            <select id="micModeSelect" onchange="updateMicDsp({input_mode:this.value})">
-              <option value="push_to_talk" data-i18n="mode_ptt">Push-to-Talk (PTT)</option>
-              <option value="always_open" data-i18n="mode_always">Open Mic — Always Open</option>
-              <option value="voice_activity" data-i18n="mode_vad">Open Mic — Input Threshold</option>
-            </select>
+            <span data-i18n="mic_gain">Input Pre-Gain (dB)</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="micGainRange" class="h-slider" style="flex:1" type="range" min="-12" max="18" step="0.5" oninput="updateMicDsp({gain_db:+this.value})" ondblclick="updateMicDsp({gain_db:0})"/>
+              <input id="micGainNum" class="num-input num" style="width:68px" type="number" min="-12" max="18" step="0.5" onchange="updateMicDsp({gain_db:+this.value})"/>
+            </div>
           </label>
-        </div>
-
-        <!-- PTT Controls (shown when input_mode === push_to_talk) -->
-        <div id="pttBox" class="dsp-card" style="margin-bottom:10px;display:none">
-          <div class="field-grid">
-            <div class="fld">
-              <span data-i18n="ptt_key">PTT Key (Default N)</span>
-              <div style="display:flex;gap:6px">
-                <button type="button" id="pttKeyBtn" class="key-btn" onclick="startKeyBind('ptt')">N</button>
-              </div>
-            </div>
-            <label class="fld">
-              <span data-i18n="ptt_hold">Release Delay (ms)</span>
-              <div style="display:flex;gap:8px;align-items:center">
-                <input id="pttHoldRange" class="h-slider" style="flex:1" type="range" min="0" max="500" step="10" oninput="updateMicDsp({ptt_release_ms:+this.value})"/>
-                <input id="pttHoldNum" class="num-input num" style="width:66px" type="number" min="0" max="500" step="10" onchange="updateMicDsp({ptt_release_ms:+this.value})"/>
-              </div>
-            </label>
-          </div>
-        </div>
-
-        <!-- Voice Activity Input Threshold Bar (shown when input_mode === voice_activity) -->
-        <div id="vadBox" class="vad-box" style="margin-bottom:10px;display:none">
           <div class="dsp-row">
-            <strong style="font-size:12.5px" data-i18n="vad_label">Input Sensitivity Threshold</strong>
-            <div style="display:flex;align-items:center;gap:8px">
-              <span id="vadGateBadge" class="idle-tag">Gated</span>
-              <input id="vadThreshNum" class="num-input num" style="width:74px" type="number" min="-60" max="0" step="0.5" aria-label="Threshold dB"
-                     onchange="updateMicDsp({threshold_db:+this.value})"/>
-            </div>
-          </div>
-          <div id="vadBar" class="vad-bar" role="slider" tabindex="0" aria-label="Voice Activity Threshold" aria-valuemin="-60" aria-valuemax="0"
-               onmousedown="startVadDrag(event)" onkeydown="onVadKey(event)">
-            <div id="vadLevel" class="vad-level"></div>
-            <div id="vadZone" class="vad-zone"></div>
-            <div id="vadMarker" class="vad-marker"></div>
-          </div>
-          <div class="dsp-row">
-            <span class="subtitle" data-i18n="vad_hint"></span>
-            <span class="subtitle num" id="vadLiveDb">-60.0 dB</span>
-          </div>
-        </div>
-
-        <!-- Push-to-Mute & Toggle Mute Hotkey -->
-        <div class="dsp-card" style="margin-bottom:10px">
-          <div class="field-grid">
-            <div class="fld">
-              <span data-i18n="ptm_key">Push-to-Mute Key</span>
-              <div style="display:flex;gap:6px">
-                <button type="button" id="ptmKeyBtn" class="key-btn" style="flex:1" onclick="startKeyBind('ptm')">Unbound</button>
-                <button type="button" class="btn-ghost btn-sm" onclick="clearKeyBind('ptm')" data-i18n="btn_clear">Clear</button>
-              </div>
-            </div>
-            <div class="fld">
-              <span data-i18n="mute_hk">Toggle Mute Hotkey</span>
-              <div style="display:flex;gap:6px">
-                <button type="button" id="muteHkBtn" class="key-btn" style="flex:1" onclick="startKeyBind('mute')">Unbound</button>
-                <button type="button" class="btn-ghost btn-sm" onclick="clearKeyBind('mute')" data-i18n="btn_clear">Clear</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Zero-Lag Rust DSP Chain -->
-        <div class="dsp-card" style="margin-bottom:10px">
-          <div class="dsp-row">
-            <label class="fld" style="flex:1">
-              <span data-i18n="mic_gain">Input Gain (dB)</span>
-              <div style="display:flex;gap:8px;align-items:center">
-                <input id="micGainRange" class="h-slider" style="flex:1" type="range" min="-12" max="18" step="0.5" oninput="updateMicDsp({gain_db:+this.value})" ondblclick="updateMicDsp({gain_db:0})"/>
-                <input id="micGainNum" class="num-input num" style="width:68px" type="number" min="-12" max="18" step="0.5" onchange="updateMicDsp({gain_db:+this.value})"/>
-              </div>
-            </label>
+            <label class="switch-lbl"><input id="hpfChk" type="checkbox" onchange="updateMicDsp({hpf_enabled:this.checked,voice_preset:'custom'})"/><span data-i18n="dsp_hpf">80 Hz High-Pass</span></label>
+            <label class="switch-lbl"><input id="limChk" type="checkbox" onchange="updateMicDsp({limiter_enabled:this.checked,voice_preset:'custom'})"/><span data-i18n="dsp_lim">Peak Limiter</span></label>
           </div>
 
-          <div class="dsp-row">
-            <label class="switch-lbl"><input id="hpfChk" type="checkbox" onchange="updateMicDsp({hpf_enabled:this.checked})"/><span data-i18n="dsp_hpf">80 Hz High-Pass Filter</span></label>
-            <label class="switch-lbl"><input id="limChk" type="checkbox" onchange="updateMicDsp({limiter_enabled:this.checked})"/><span data-i18n="dsp_lim">Peak Limiter (-1.5 dB)</span></label>
-          </div>
-
-          <!-- 3-Band EQ -->
           <div>
             <div class="dsp-row" style="margin-bottom:6px">
-              <label class="switch-lbl"><input id="eqChk" type="checkbox" onchange="updateMicDsp({eq_enabled:this.checked})"/><span data-i18n="dsp_eq">3-Band Parametric EQ</span></label>
+              <label class="switch-lbl"><input id="eqChk" type="checkbox" onchange="updateMicDsp({eq_enabled:this.checked,voice_preset:'custom'})"/><span data-i18n="dsp_eq">3-Band EQ</span></label>
             </div>
             <div class="eq-grid">
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="eq_low">Low</span><input id="eqLowNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_low_db:+this.value})"/></div>
-                <input id="eqLowRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_low_db:+this.value})" ondblclick="updateMicDsp({eq_low_db:0})"/>
+                <div class="mini-ctrl-top"><span data-i18n="eq_low">Low</span><input id="eqLowNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_low_db:+this.value,voice_preset:'custom'})"/></div>
+                <input id="eqLowRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_low_db:+this.value,voice_preset:'custom'})" ondblclick="updateMicDsp({eq_low_db:0})"/>
               </div>
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="eq_mid">Mid</span><input id="eqMidNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_mid_db:+this.value})"/></div>
-                <input id="eqMidRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_mid_db:+this.value})" ondblclick="updateMicDsp({eq_mid_db:0})"/>
+                <div class="mini-ctrl-top"><span data-i18n="eq_mid">Mid</span><input id="eqMidNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_mid_db:+this.value,voice_preset:'custom'})"/></div>
+                <input id="eqMidRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_mid_db:+this.value,voice_preset:'custom'})" ondblclick="updateMicDsp({eq_mid_db:0})"/>
               </div>
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="eq_high">High</span><input id="eqHighNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_high_db:+this.value})"/></div>
-                <input id="eqHighRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_high_db:+this.value})" ondblclick="updateMicDsp({eq_high_db:0})"/>
+                <div class="mini-ctrl-top"><span data-i18n="eq_high">High</span><input id="eqHighNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-12" max="12" step="0.5" onchange="updateMicDsp({eq_high_db:+this.value,voice_preset:'custom'})"/></div>
+                <input id="eqHighRange" class="h-slider" style="width:100%" type="range" min="-12" max="12" step="0.5" oninput="updateMicDsp({eq_high_db:+this.value,voice_preset:'custom'})" ondblclick="updateMicDsp({eq_high_db:0})"/>
               </div>
             </div>
           </div>
+        </div>
 
-          <!-- Compressor -->
-          <div>
-            <div class="dsp-row" style="margin-bottom:6px">
-              <label class="switch-lbl"><input id="compChk" type="checkbox" onchange="updateMicDsp({comp_enabled:this.checked})"/><span data-i18n="dsp_comp">Soft-Knee Compressor</span></label>
+        <div class="stack">
+          <div class="dsp-card">
+            <div class="dsp-row">
+              <label class="switch-lbl"><input id="compChk" type="checkbox" onchange="updateMicDsp({comp_enabled:this.checked,voice_preset:'custom'})"/><span data-i18n="dsp_comp">Soft-Knee Compressor</span></label>
               <span class="subtitle num" id="compGrLbl">GR: 0.0 dB</span>
             </div>
             <div class="eq-grid">
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="comp_th">Thresh</span><input id="compThNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-40" max="-2" step="1" onchange="updateMicDsp({comp_threshold_db:+this.value})"/></div>
-                <input id="compThRange" class="h-slider" style="width:100%" type="range" min="-40" max="-2" step="1" oninput="updateMicDsp({comp_threshold_db:+this.value})"/>
+                <div class="mini-ctrl-top"><span data-i18n="comp_th">Thresh</span><input id="compThNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-40" max="-2" step="1" onchange="updateMicDsp({comp_threshold_db:+this.value,voice_preset:'custom'})"/></div>
+                <input id="compThRange" class="h-slider" style="width:100%" type="range" min="-40" max="-2" step="1" oninput="updateMicDsp({comp_threshold_db:+this.value,voice_preset:'custom'})"/>
               </div>
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="comp_ratio">Ratio</span><input id="compRatioNum" class="num-input num" style="width:58px;padding:2px" type="number" min="1" max="10" step="0.5" onchange="updateMicDsp({comp_ratio:+this.value})"/></div>
-                <input id="compRatioRange" class="h-slider" style="width:100%" type="range" min="1" max="10" step="0.5" oninput="updateMicDsp({comp_ratio:+this.value})"/>
+                <div class="mini-ctrl-top"><span data-i18n="comp_ratio">Ratio</span><input id="compRatioNum" class="num-input num" style="width:56px;padding:2px" type="number" min="1" max="10" step="0.5" onchange="updateMicDsp({comp_ratio:+this.value,voice_preset:'custom'})"/></div>
+                <input id="compRatioRange" class="h-slider" style="width:100%" type="range" min="1" max="10" step="0.5" oninput="updateMicDsp({comp_ratio:+this.value,voice_preset:'custom'})"/>
               </div>
               <div class="mini-ctrl">
-                <div class="mini-ctrl-top"><span data-i18n="comp_makeup">Makeup</span><input id="compMkNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-6" max="15" step="0.5" onchange="updateMicDsp({comp_makeup_db:+this.value})"/></div>
-                <input id="compMkRange" class="h-slider" style="width:100%" type="range" min="-6" max="15" step="0.5" oninput="updateMicDsp({comp_makeup_db:+this.value})"/>
+                <div class="mini-ctrl-top"><span data-i18n="comp_makeup">Makeup</span><input id="compMkNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-6" max="15" step="0.5" onchange="updateMicDsp({comp_makeup_db:+this.value,voice_preset:'custom'})"/></div>
+                <input id="compMkRange" class="h-slider" style="width:100%" type="range" min="-6" max="15" step="0.5" oninput="updateMicDsp({comp_makeup_db:+this.value,voice_preset:'custom'})"/>
+              </div>
+            </div>
+          </div>
+
+          <div class="dsp-card">
+            <div class="dsp-row">
+              <label class="switch-lbl">
+                <input id="duckChk" type="checkbox" onchange="updateDucking({enabled:this.checked})"/>
+                <span data-i18n="section_duck">Auto-Ducking</span>
+              </label>
+              <select id="duckTarget" style="width:auto;min-height:28px;padding:3px 8px;font-size:12px" onchange="updateDucking({target:this.value})">
+                <option value="game_only" data-i18n="duck_game">Game Only</option>
+                <option value="game_and_chat" data-i18n="duck_both">Game + Chat</option>
+              </select>
+            </div>
+            <div class="subtitle" data-i18n="duck_desc"></div>
+            <div id="duckCtrlWrap" class="eq-grid">
+              <div class="mini-ctrl">
+                <div class="mini-ctrl-top"><span data-i18n="duck_amount">Depth</span><input id="duckAmtNum" class="num-input num" style="width:56px;padding:2px" type="number" min="-18" max="-2" step="0.5" onchange="updateDucking({amount_db:+this.value})"/></div>
+                <input id="duckAmtRange" class="h-slider" style="width:100%" type="range" min="-18" max="-2" step="0.5" oninput="updateDucking({amount_db:+this.value})"/>
+              </div>
+              <div class="mini-ctrl">
+                <div class="mini-ctrl-top"><span data-i18n="duck_attack">Attack</span><input id="duckAttNum" class="num-input num" style="width:56px;padding:2px" type="number" min="5" max="150" step="5" onchange="updateDucking({attack_ms:+this.value})"/></div>
+                <input id="duckAttRange" class="h-slider" style="width:100%" type="range" min="5" max="150" step="5" oninput="updateDucking({attack_ms:+this.value})"/>
+              </div>
+              <div class="mini-ctrl">
+                <div class="mini-ctrl-top"><span data-i18n="duck_release">Release</span><input id="duckRelNum" class="num-input num" style="width:56px;padding:2px" type="number" min="100" max="1200" step="20" onchange="updateDucking({release_ms:+this.value})"/></div>
+                <input id="duckRelRange" class="h-slider" style="width:100%" type="range" min="100" max="1200" step="20" oninput="updateDucking({release_ms:+this.value})"/>
               </div>
             </div>
           </div>
         </div>
+      </div>
+    </section>
+  </div>
 
-        <!-- Auto-Ducking (Toggleable ON / OFF — Default OFF) -->
-        <div class="dsp-card">
-          <div class="dsp-row">
-            <label class="switch-lbl">
-              <input id="duckChk" type="checkbox" onchange="updateDucking({enabled:this.checked})"/>
-              <span data-i18n="section_duck">Auto-Ducking</span>
-            </label>
-            <select id="duckTarget" style="width:auto;max-width:100%;min-height:28px;padding:3px 8px;font-size:12px" onchange="updateDucking({target:this.value})">
-              <option value="game_only" data-i18n="duck_game">Game Only</option>
-              <option value="game_and_chat" data-i18n="duck_both">Game + Chat</option>
-            </select>
+  <!-- ====================================================================== -->
+  <!-- TAB 3: GAMING PC CAMERA -> OBS BRIDGE -->
+  <!-- ====================================================================== -->
+  <div id="pane-camera" class="tab-pane">
+    <div class="grid-2">
+      <!-- Live Camera Preview -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            <span data-i18n="section_cam">Gaming PC Webcam -&gt; OBS</span>
+          </h2>
+          <label class="switch-lbl" style="font-size:12px">
+            <input id="camPreviewChk" type="checkbox" checked onchange="syncCamPreview()"/>
+            <span data-i18n="cam_preview_toggle">Live Preview</span>
+          </label>
+        </div>
+
+        <div class="cam-stage">
+          <div class="cam-hud">
+            <span id="camLiveHud" class="hud-pill num">Standby</span>
+            <span id="camObsHud" class="hud-pill num">OBS: 0</span>
           </div>
-          <div class="subtitle" data-i18n="duck_desc"></div>
-          <div id="duckCtrlWrap" class="eq-grid">
-            <div class="mini-ctrl">
-              <div class="mini-ctrl-top"><span data-i18n="duck_amount">Depth</span><input id="duckAmtNum" class="num-input num" style="width:58px;padding:2px" type="number" min="-18" max="-2" step="0.5" onchange="updateDucking({amount_db:+this.value})"/></div>
-              <input id="duckAmtRange" class="h-slider" style="width:100%" type="range" min="-18" max="-2" step="0.5" oninput="updateDucking({amount_db:+this.value})"/>
-            </div>
-            <div class="mini-ctrl">
-              <div class="mini-ctrl-top"><span data-i18n="duck_attack">Attack</span><input id="duckAttNum" class="num-input num" style="width:58px;padding:2px" type="number" min="5" max="150" step="5" onchange="updateDucking({attack_ms:+this.value})"/></div>
-              <input id="duckAttRange" class="h-slider" style="width:100%" type="range" min="5" max="150" step="5" oninput="updateDucking({attack_ms:+this.value})"/>
-            </div>
-            <div class="mini-ctrl">
-              <div class="mini-ctrl-top"><span data-i18n="duck_release">Release</span><input id="duckRelNum" class="num-input num" style="width:58px;padding:2px" type="number" min="100" max="1200" step="20" onchange="updateDucking({release_ms:+this.value})"/></div>
-              <input id="duckRelRange" class="h-slider" style="width:100%" type="range" min="100" max="1200" step="20" oninput="updateDucking({release_ms:+this.value})"/>
+          <img id="camPreviewImg" alt="Webcam Preview"/>
+          <div id="camPlaceholder" class="cam-placeholder">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            <div id="camPlaceholderTxt" data-i18n="cam_standby">Camera Standby (LED OFF)</div>
+          </div>
+        </div>
+
+        <div class="tip-box">
+          <svg width="16" height="16" style="flex-shrink:0;margin-top:2px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <span data-i18n="cam_obs_tip"></span>
+        </div>
+      </section>
+
+      <!-- Simple Camera Controls -->
+      <section class="panel">
+        <div class="stack">
+          <button type="button" id="camPrivacyBtn" class="btn-ghost" style="width:100%;justify-content:center;min-height:40px;font-size:13.5px" onclick="toggleCamPrivacy()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            <span id="camPrivacyTxt" data-i18n="cam_privacy_off">Privacy Mute Camera</span>
+          </button>
+
+          <label class="fld">
+            <span data-i18n="cam_device">Webcam Device</span>
+            <select id="camSelect" onchange="updateCamera({device_sym_link:this.value})"></select>
+          </label>
+
+          <label class="fld">
+            <span data-i18n="cam_res_label">Resolution / FPS</span>
+            <select id="camPresetSelect" onchange="applyCamPreset(this.value)">
+              <option value="1280x720x30">720p @ 30 FPS (Recommended / Wi-Fi Safe)</option>
+              <option value="1280x720x60">720p @ 60 FPS (Smooth)</option>
+              <option value="1920x1080x30">1080p @ 30 FPS (Full HD)</option>
+              <option value="1920x1080x60">1080p @ 60 FPS (LAN Cable)</option>
+              <option value="640x480x30">480p @ 30 FPS (Ultra-Light)</option>
+            </select>
+          </label>
+
+          <div class="dsp-card">
+            <label class="switch-lbl"><input id="camEnableChk" type="checkbox" onchange="updateCamera({enabled:this.checked})"/><span data-i18n="cam_enable">Enable Camera Bridge</span></label>
+            <label class="switch-lbl"><input id="camMirrorChk" type="checkbox" onchange="updateCamera({mirror:this.checked})"/><span data-i18n="cam_mirror">Mirror Horizontal</span></label>
+          </div>
+
+          <div class="fld">
+            <span data-i18n="cam_privacy_hk">Camera Privacy Hotkey</span>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="camHkBtn" class="key-btn" style="flex:1" onclick="startKeyBind('cam')">Unbound</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="clearKeyBind('cam')" data-i18n="btn_clear">Clear</button>
             </div>
           </div>
         </div>
       </section>
     </div>
-  </main>
 
-  <!-- Network, LAN Auto-Discovery & Moonlight Companion -->
-  <section class="panel">
-    <div class="panel-head">
-      <h2 class="panel-title">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-        <span data-i18n="section_net">LAN Connection &amp; Moonlight Companion</span>
-      </h2>
-      <button type="button" class="btn-ghost btn-sm" onclick="saveNet()" data-i18n="btn_save">Save</button>
+    <!-- Advanced Camera Properties & Lip-Sync (Hidden in Simple Mode!) -->
+    <section class="panel adv-only">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33"/></svg>
+          <span data-i18n="section_cam_adv">Advanced Camera Controls &amp; Lip-Sync</span>
+        </h2>
+        <button type="button" class="btn-ghost btn-sm" onclick="post('/api/camera/open_settings',{})" data-i18n="cam_open_win">Windows Camera Settings</button>
+      </div>
+
+      <div class="grid-2-eq">
+        <div class="dsp-card">
+          <label class="fld">
+            <span data-i18n="cam_lipsync">Camera Lip-Sync Offset (ms)</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="camSyncRange" class="h-slider" style="flex:1" type="range" min="-500" max="500" step="10" oninput="updateCamera({lip_sync_ms:+this.value})" ondblclick="updateCamera({lip_sync_ms:0})"/>
+              <input id="camSyncNum" class="num-input num" style="width:72px" type="number" min="-500" max="500" step="5" onchange="updateCamera({lip_sync_ms:+this.value})"/>
+            </div>
+          </label>
+          <div class="subtitle" data-i18n="cam_lipsync_hint"></div>
+        </div>
+
+        <div class="dsp-card">
+          <div class="fld" id="camBrightWrap">
+            <div class="dsp-row"><span data-i18n="cam_brightness">Brightness</span><span id="camBrightVal" class="subtitle num">-</span></div>
+            <input id="camBrightRange" class="h-slider" style="width:100%" type="range" min="0" max="255" step="1" oninput="updateCamera({brightness:+this.value})"/>
+          </div>
+          <div class="fld" id="camExpWrap">
+            <div class="dsp-row">
+              <span data-i18n="cam_exposure">Exposure</span>
+              <label class="switch-lbl" style="font-size:12px"><input id="camExpAutoChk" type="checkbox" onchange="updateCamera({exposure_auto:this.checked})"/><span data-i18n="cam_auto">Auto</span></label>
+            </div>
+            <input id="camExpRange" class="h-slider" style="width:100%" type="range" min="-11" max="-1" step="1" oninput="updateCamera({exposure_auto:false,exposure:+this.value})"/>
+          </div>
+          <div class="fld" id="camFocusWrap">
+            <div class="dsp-row">
+              <span data-i18n="cam_focus">Focus</span>
+              <label class="switch-lbl" style="font-size:12px"><input id="camFocusAutoChk" type="checkbox" onchange="updateCamera({focus_auto:this.checked})"/><span data-i18n="cam_auto">Auto</span></label>
+            </div>
+            <input id="camFocusRange" class="h-slider" style="width:100%" type="range" min="0" max="255" step="5" oninput="updateCamera({focus_auto:false,focus:+this.value})"/>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- TAB 4: SETUP (AUDIO CUES, GAME AUTO-PROFILES, LAN & MOONLIGHT) -->
+  <!-- ====================================================================== -->
+  <div id="pane-setup" class="tab-pane">
+    <div class="grid-2-eq">
+      <!-- Local Headphone Audio Cues -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <span data-i18n="section_cues">Local Headphone Audio Cues</span>
+          </h2>
+          <button type="button" class="btn-ghost btn-sm" onclick="post('/api/cue_test',{})" data-i18n="btn_test_cue">Test Tone</button>
+        </div>
+
+        <div class="dsp-card">
+          <label class="switch-lbl"><input id="cueEnableChk" type="checkbox" onchange="updateCues({enabled:this.checked})"/><span data-i18n="cues_enable">Enable Local Status Beeps</span></label>
+          <label class="fld">
+            <div class="dsp-row"><span data-i18n="cues_vol">Cue Volume</span><span id="cueVolLbl" class="subtitle num">45%</span></div>
+            <input id="cueVolRange" class="h-slider" style="width:100%" type="range" min="0" max="100" step="5" oninput="updateCues({volume_pct:+this.value})"/>
+          </label>
+          <label class="switch-lbl"><input id="cueMuteChk" type="checkbox" onchange="updateCues({mute_beeps:this.checked})"/><span data-i18n="cues_mute_beeps">Mute Mic / Camera Beeps</span></label>
+          <label class="switch-lbl"><input id="cuePttChk" type="checkbox" onchange="updateCues({ptt_clicks:this.checked})"/><span data-i18n="cues_ptt_clicks">Push-to-Talk Clicks</span></label>
+        </div>
+      </section>
+
+      <!-- LAN Auto-Connect & Moonlight Companion -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            <span data-i18n="section_net">LAN Auto-Connect &amp; Moonlight</span>
+          </h2>
+        </div>
+
+        <div class="dsp-card">
+          <div class="dsp-row">
+            <span class="subtitle" data-i18n="discovered_obs">Discovered OBS PCs:</span>
+            <div id="obsPeersList" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+          </div>
+          <div class="dsp-row">
+            <div style="min-width:0;flex:1 1 150px">
+              <div class="subtitle" data-i18n="dock_url">OBS Custom Browser Dock URL</div>
+              <code id="dockUrlTxt" class="num" style="color:#7DD3FC;font-size:12.5px;word-break:break-all">-</code>
+            </div>
+            <button type="button" id="copyDockBtn" class="btn-ghost btn-sm" onclick="copyDockUrl()" data-i18n="btn_copy">Copy</button>
+          </div>
+          <div class="dsp-row">
+            <div>
+              <div class="subtitle" data-i18n="sunshine_status">Moonlight / Sunshine Host</div>
+              <strong id="sunshineLbl" style="font-size:13px">-</strong>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn-ghost btn-sm" onclick="post('/api/sunshine_restart',{})" data-i18n="btn_start_sunshine">Start Sunshine</button>
+              <a href="https://localhost:47990" target="_blank" rel="noopener"><button type="button" class="btn-ghost btn-sm" data-i18n="btn_open_pin">PIN Pair</button></a>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
 
-    <div class="bottom-grid">
+    <!-- User-Defined Game Auto-Profile Rules -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/></svg>
+          <span data-i18n="section_game_rules">Auto-Switch Profile by Game</span>
+        </h2>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="subtitle" data-i18n="default_profile_lbl">Fallback Profile</span>
+          <select id="defaultProfSelect" style="min-height:28px;padding:3px 8px;font-size:12px" onchange="patchConfig({default_profile_id:this.value})"></select>
+        </div>
+      </div>
+      <p class="panel-desc" data-i18n="game_rules_desc"></p>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="runningExePick" style="flex:1 1 180px" onchange="if(this.value){document.getElementById('ruleExeInput').value=this.value;this.value=''}">
+          <option value="" data-i18n="pick_running_exe">Pick a running app…</option>
+        </select>
+        <input id="ruleExeInput" class="txt-input" type="text" style="flex:1 1 180px" autocomplete="off" spellcheck="false" data-i18n-placeholder="game_exe_placeholder"/>
+        <select id="ruleProfSelect" style="flex:0 1 190px"></select>
+        <button type="button" class="btn-cyan" onclick="addGameRule()" data-i18n="btn_add">Add</button>
+      </div>
+      <div id="gameRulesList" class="rule-list"></div>
+    </section>
+
+    <!-- Advanced Network & Ports (Hidden in Simple Mode!) -->
+    <section class="panel adv-only">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+          <span data-i18n="section_net_adv">Advanced Network</span>
+        </h2>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn-ghost btn-sm" onclick="useAutoIp()" data-i18n="btn_auto_ip">Use Auto</button>
+          <button type="button" class="btn-cyan btn-sm" onclick="saveNet()" data-i18n="btn_save">Save</button>
+        </div>
+      </div>
+
       <div class="dsp-card">
         <div class="field-grid">
           <label class="fld">
-            <span data-i18n="target_ip">Streaming PC IP (OBS)</span>
-            <input id="targetIp" class="txt-input num" type="text" autocomplete="off" spellcheck="false" placeholder="192.168.1.41…"/>
+            <span data-i18n="target_ip">Streaming PC IP</span>
+            <input id="targetIp" class="txt-input num" type="text" autocomplete="off" spellcheck="false" placeholder="auto"/>
           </label>
           <div class="fld">
             <span data-i18n="ports_label">UDP Ports</span>
@@ -632,35 +1079,11 @@
         <div class="dsp-row">
           <label class="switch-lbl"><input id="fecChk" type="checkbox"/><span data-i18n="fec_label">Wi-Fi XOR-2 FEC</span></label>
           <label class="switch-lbl"><input id="autoChk" type="checkbox"/><span data-i18n="autostart_label">Auto-Start</span></label>
-        </div>
-        <div class="dsp-row">
-          <span class="subtitle" data-i18n="discovered_obs">Discovered OBS PCs:</span>
-          <div id="obsPeersList" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+          <span class="subtitle num" id="pktStats">TX: Game 0 • Chat 0 • Mic 0</span>
         </div>
       </div>
-
-      <div class="dsp-card">
-        <div class="dsp-row">
-          <div>
-            <div class="subtitle" data-i18n="sunshine_status">Moonlight / Sunshine Host</div>
-            <strong id="sunshineLbl" style="font-size:13.5px">-</strong>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn-ghost btn-sm" onclick="post('/api/sunshine_restart',{})" data-i18n="btn_start_sunshine">Start Sunshine</button>
-            <a href="https://localhost:47990" target="_blank" rel="noopener"><button type="button" class="btn-ghost btn-sm" data-i18n="btn_open_pin">Open PIN Pair</button></a>
-          </div>
-        </div>
-        <div class="dsp-row" style="margin-top:4px">
-          <div style="min-width:0;flex:1 1 160px">
-            <div class="subtitle" data-i18n="dock_url">OBS Custom Browser Dock URL</div>
-            <code id="dockUrlTxt" class="num" style="color:#7DD3FC;font-size:12.5px;word-break:break-all">-</code>
-          </div>
-          <button type="button" id="copyDockBtn" class="btn-ghost btn-sm" onclick="copyDockUrl()" data-i18n="btn_copy">Copy</button>
-        </div>
-        <div class="subtitle num" id="pktStats">TX: Game 0 • Chat 0 • Mic 0</div>
-      </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
   <footer class="footer-bar">
     <span data-i18n="tray_tip"></span>
@@ -672,10 +1095,71 @@
 let S = null;
 let T = {};
 let curLang = '';
+let curTab = localStorage.getItem('pl_tab') || 'mixer';
+let checklistDismissed = localStorage.getItem('pl_chk_hide') === '1';
 let netLoaded = false;
-let bindingTarget = null; // 'ptt' | 'ptm' | 'mute' | null
+let bindingTarget = null; // 'ptt' | 'ptm' | 'mute' | 'cam' | null
 let draggingVad = false;
+let camPreviewRunning = false;
 const activeFocus = new Set();
+
+function switchTab(tab){
+  curTab = tab;
+  localStorage.setItem('pl_tab', tab);
+  ['mixer','mic','camera','setup'].forEach(k => {
+    const btn = document.getElementById('tabBtn-' + k);
+    const pane = document.getElementById('pane-' + k);
+    if(btn){ btn.classList.toggle('active', k === tab); btn.setAttribute('aria-selected', k === tab ? 'true' : 'false'); }
+    if(pane){ pane.classList.toggle('active', k === tab); }
+  });
+  syncCamPreview();
+}
+
+function dismissChecklist(){
+  checklistDismissed = true;
+  localStorage.setItem('pl_chk_hide', '1');
+  document.getElementById('setupChecklist').classList.remove('show');
+}
+
+function syncCamPreview(){
+  const img = document.getElementById('camPreviewImg');
+  const ph = document.getElementById('camPlaceholder');
+  const phTxt = document.getElementById('camPlaceholderTxt');
+  const want = curTab === 'camera' && document.getElementById('camPreviewChk').checked
+    && S && S.config.camera.enabled && !S.config.camera.privacy_muted;
+  const activeFrame = !!(S && S.camera_status && S.camera_status.active && !S.camera_status.last_error);
+
+  if(S && S.config.camera.privacy_muted){
+    phTxt.textContent = t('cam_muted_overlay');
+  } else if(S && S.camera_status && S.camera_status.last_error){
+    phTxt.textContent = S.camera_status.last_error;
+  } else if(S && S.cameras && S.cameras.length === 0){
+    phTxt.textContent = t('cam_none');
+  } else {
+    phTxt.textContent = t('cam_standby');
+  }
+
+  if(S){
+    img.classList.toggle('mirrored', !!S.config.camera.mirror);
+  }
+
+  if(want && !camPreviewRunning){
+    camPreviewRunning = true;
+    img.src = '/api/cam/preview?t=' + Date.now();
+  } else if(!want && camPreviewRunning){
+    camPreviewRunning = false;
+    img.src = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+  }
+
+  const showImg = want && activeFrame;
+  img.classList.toggle('show', showImg);
+  ph.style.display = showImg ? 'none' : 'flex';
+}
+
+window.addEventListener('beforeunload', () => {
+  const img = document.getElementById('camPreviewImg');
+  if(img) img.src = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+});
 
 // Logarithmic perceptual curve helpers matching pulselink-dsp
 function pctToDb(pct){
@@ -722,6 +1206,8 @@ async function loadLang(lang){
   } catch(e){}
 }
 function t(k, fb){ return T[k] || fb || k; }
+function escHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function escAttr(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 
 async function post(path, body){
   await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -730,12 +1216,44 @@ async function post(path, body){
 function patchConfig(obj){ return post('/api/config', obj); }
 function setLang(l){ patchConfig({lang: l}); }
 function setUnit(u){ patchConfig({volume_unit: u}); }
+function toggleAdvanced(){ if(S) patchConfig({advanced_mode: !S.config.advanced_mode}); }
 function toggleStream(){ post('/api/stream', {streaming: !(S && S.streaming)}); }
 function toggleMicTest(){ post('/api/mic_test', {enabled: !(S && S.mic_test)}); }
 function checkUpdate(){ post('/api/check_update', {}); }
 function installUpdate(){ post('/api/install_update', {}); }
+function applyVoicePreset(preset){ post('/api/voice_preset', {preset}); }
+function toggleRnnoise(){ if(S) updateMicDsp({rnnoise_enabled: !S.config.mic_dsp.rnnoise_enabled}); }
 
-// Bus faders + Shift fine step + mouse wheel + direct numeric input
+// Profiles CRUD
+function createNewProfile(){
+  const name = prompt(t('new_profile_prompt', 'New profile name:'));
+  if(name && name.trim()) post('/api/profile/create', {name: name.trim()});
+}
+function renameActiveProfile(){
+  if(!S) return;
+  const cur = S.config.profiles.find(p => p.id === S.config.active_profile);
+  const oldName = cur ? (S.config.lang === 'th' ? cur.name_th : cur.name_en) : '';
+  const name = prompt(t('rename_profile_prompt', 'Rename profile:'), oldName);
+  if(name && name.trim()) post('/api/profile/rename', {id: S.config.active_profile, name: name.trim()});
+}
+function deleteActiveProfile(){
+  if(!S || S.config.profiles.length <= 1) return;
+  post('/api/profile/delete', {id: S.config.active_profile});
+}
+
+// Game Auto-Profile Rules
+function addGameRule(){
+  const exe = document.getElementById('ruleExeInput').value.trim();
+  const pid = document.getElementById('ruleProfSelect').value;
+  if(!exe || !pid) return;
+  document.getElementById('ruleExeInput').value = '';
+  post('/api/game_rule/add', {exe_name: exe, profile_id: pid});
+}
+function removeGameRule(exe){
+  post('/api/game_rule/remove', {exe_name: exe});
+}
+
+// Bus Faders
 let busTimers = {};
 function onBusSlide(bus, val){
   const pct = Math.max(0, Math.min(200, parseFloat(val)));
@@ -756,14 +1274,10 @@ function wheelFader(ev, bus){
   if(!S) return;
   const k = bus==='game'?'game_volume_pct':bus==='chat'?'chat_volume_pct':'mic_volume_pct';
   const step = ev.shiftKey ? 0.1 : 2.0;
-  const cur = S.config[k];
-  const next = Math.max(0, Math.min(200, Math.round((cur + (ev.deltaY < 0 ? step : -step))*10)/10));
+  const next = Math.max(0, Math.min(200, Math.round((S.config[k] + (ev.deltaY < 0 ? step : -step))*10)/10));
   patchConfig({[k]: next});
 }
-function onBusNumKey(ev, bus){
-  if(ev.key === 'Enter'){ ev.target.blur(); }
-  if(ev.key === 'Escape'){ ev.target.blur(); }
-}
+function onBusNumKey(ev){ if(ev.key==='Enter'||ev.key==='Escape') ev.target.blur(); }
 function commitBusNum(bus){
   const el = document.getElementById(bus==='game'?'numGame':bus==='chat'?'numChat':'numMic');
   const pct = parseVolInput(el.value);
@@ -778,23 +1292,17 @@ function toggleMute(bus){
   patchConfig({[k]: !S.config[k]});
 }
 
-// Shift fine stepping on all range inputs
+// Shift fine stepping + Focus lock
 document.addEventListener('keydown', e => {
-  if(e.key === 'Shift'){
-    document.querySelectorAll('.v-slider,.h-slider').forEach(s => { if(s.max==='200') s.step='0.1'; });
-  }
+  if(e.key === 'Shift') document.querySelectorAll('.v-slider,.h-slider').forEach(s => { if(s.max==='200') s.step='0.1'; });
 });
 document.addEventListener('keyup', e => {
-  if(e.key === 'Shift'){
-    document.querySelectorAll('.v-slider,.h-slider').forEach(s => { if(s.max==='200') s.step='0.5'; });
-  }
+  if(e.key === 'Shift') document.querySelectorAll('.v-slider,.h-slider').forEach(s => { if(s.max==='200') s.step='0.5'; });
 });
-
-// Track focused numeric inputs so live polling never clobbers user typing
 document.addEventListener('focusin', e => { if(e.target.id) activeFocus.add(e.target.id); });
 document.addEventListener('focusout', e => { if(e.target.id) activeFocus.delete(e.target.id); });
 
-// App routing & volume
+// App Routing
 function setAppRoute(exe, route){ post('/api/app_route', {exe_name: exe, route}); }
 function quickPrivate(exe){ post('/api/app_route', {exe_name: exe, route: 'private'}); }
 function addManualApp(){
@@ -818,8 +1326,8 @@ function commitAppVolNum(exe, el){
   if(pct !== null) post('/api/app_vol', {exe_name: exe, volume_pct: Math.round(pct*10)/10});
 }
 
-// Mic DSP & Auto-Ducking patches
-let dspTimer = null;
+// Debounced Config Sub-Object Patches
+let dspTimer = null, duckTimer = null, cueTimer = null, camTimer = null;
 function updateMicDsp(patch){
   if(!S) return;
   const merged = Object.assign({}, S.config.mic_dsp, patch);
@@ -827,7 +1335,6 @@ function updateMicDsp(patch){
   clearTimeout(dspTimer);
   dspTimer = setTimeout(() => patchConfig({mic_dsp: merged}), 45);
 }
-let duckTimer = null;
 function updateDucking(patch){
   if(!S) return;
   const merged = Object.assign({}, S.config.ducking, patch);
@@ -835,8 +1342,31 @@ function updateDucking(patch){
   clearTimeout(duckTimer);
   duckTimer = setTimeout(() => patchConfig({ducking: merged}), 45);
 }
+function updateCues(patch){
+  if(!S) return;
+  const merged = Object.assign({}, S.config.cues, patch);
+  S.config.cues = merged;
+  clearTimeout(cueTimer);
+  cueTimer = setTimeout(() => patchConfig({cues: merged}), 45);
+}
+function updateCamera(patch){
+  if(!S) return;
+  const merged = Object.assign({}, S.config.camera, patch);
+  S.config.camera = merged;
+  syncCamPreview();
+  clearTimeout(camTimer);
+  camTimer = setTimeout(() => patchConfig({camera: merged}), 45);
+}
+function toggleCamPrivacy(){
+  if(!S) return;
+  updateCamera({privacy_muted: !S.config.camera.privacy_muted});
+}
+function applyCamPreset(val){
+  const [w,h,fps] = val.split('x').map(Number);
+  if(w && h && fps) updateCamera({width: w, height: h, fps});
+}
 
-// Anti-cheat-safe VK Key Binder (Keyboard + Mouse4 / Mouse5!)
+// Anti-Cheat-Safe Hotkey Binder (Keyboard + Mouse4/Mouse5)
 const JS_CODE_TO_VK = {
   'Backquote':0xC0,'Tab':0x09,'CapsLock':0x14,'Space':0x20,'Backspace':0x08,'Enter':0x0D,
   'ShiftLeft':0xA0,'ShiftRight':0xA1,'ControlLeft':0xA2,'ControlRight':0xA3,'AltLeft':0xA4,'AltRight':0xA5,
@@ -845,23 +1375,16 @@ const JS_CODE_TO_VK = {
   'Semicolon':0xBA,'Quote':0xDE,'Comma':0xBC,'Period':0xBE,'Slash':0xBF
 };
 function jsKeyToVk(e){
-  if(e.code && e.code.startsWith('Key') && e.code.length === 4){
-    return {vk: e.code.charCodeAt(3), label: e.code[3]};
-  }
-  if(e.code && e.code.startsWith('Digit') && e.code.length === 6){
-    return {vk: e.code.charCodeAt(5), label: e.code[5]};
-  }
-  if(e.code && /^F([1-9]|1[0-2])$/.test(e.code)){
-    const n = parseInt(e.code.slice(1));
-    return {vk: 0x6F + n, label: e.code};
-  }
+  if(e.code && e.code.startsWith('Key') && e.code.length === 4) return {vk: e.code.charCodeAt(3), label: e.code[3]};
+  if(e.code && e.code.startsWith('Digit') && e.code.length === 6) return {vk: e.code.charCodeAt(5), label: e.code[5]};
+  if(e.code && /^F([1-9]|1[0-2])$/.test(e.code)) return {vk: 0x6F + parseInt(e.code.slice(1)), label: e.code};
   if(JS_CODE_TO_VK[e.code]) return {vk: JS_CODE_TO_VK[e.code], label: e.code.replace('Left',' (L)').replace('Right',' (R)')};
   if(e.keyCode) return {vk: e.keyCode, label: e.key.toUpperCase()};
   return null;
 }
 function startKeyBind(target){
   bindingTarget = target;
-  const id = target==='ptt'?'pttKeyBtn':target==='ptm'?'ptmKeyBtn':'muteHkBtn';
+  const id = target==='ptt'?'pttKeyBtn':target==='ptm'?'ptmKeyBtn':target==='mute'?'muteHkBtn':'camHkBtn';
   const btn = document.getElementById(id);
   btn.classList.add('recording');
   btn.textContent = t('bind_prompt');
@@ -869,15 +1392,19 @@ function startKeyBind(target){
 function applyKeyBind(vk, label){
   const target = bindingTarget;
   bindingTarget = null;
-  ['pttKeyBtn','ptmKeyBtn','muteHkBtn'].forEach(id => document.getElementById(id).classList.remove('recording'));
+  ['pttKeyBtn','ptmKeyBtn','muteHkBtn','camHkBtn'].forEach(id => {
+    const b = document.getElementById(id); if(b) b.classList.remove('recording');
+  });
   if(target === 'ptt') updateMicDsp({ptt_vk: vk, ptt_key_label: label});
   else if(target === 'ptm') updateMicDsp({ptm_vk: vk, ptm_key_label: label});
   else if(target === 'mute') patchConfig({mic_mute_hotkey_vk: vk, mic_mute_hotkey_label: label});
+  else if(target === 'cam') updateCamera({privacy_hotkey_vk: vk, privacy_hotkey_label: label});
 }
 function clearKeyBind(target){
   bindingTarget = null;
   if(target === 'ptm') updateMicDsp({ptm_vk: 0, ptm_key_label: ''});
   else if(target === 'mute') patchConfig({mic_mute_hotkey_vk: 0, mic_mute_hotkey_label: ''});
+  else if(target === 'cam') updateCamera({privacy_hotkey_vk: 0, privacy_hotkey_label: ''});
 }
 window.addEventListener('keydown', e => {
   if(!bindingTarget) return;
@@ -888,13 +1415,12 @@ window.addEventListener('keydown', e => {
 }, true);
 window.addEventListener('mousedown', e => {
   if(!bindingTarget) return;
-  // Mouse4 = button 3 (VK_XBUTTON1 = 0x05), Mouse5 = button 4 (VK_XBUTTON2 = 0x06), Middle = button 1 (0x04)
   if(e.button === 3){ e.preventDefault(); applyKeyBind(0x05, 'Mouse4'); }
   else if(e.button === 4){ e.preventDefault(); applyKeyBind(0x06, 'Mouse5'); }
   else if(e.button === 1){ e.preventDefault(); applyKeyBind(0x04, 'MiddleClick'); }
 }, true);
 
-// Draggable Discord-style Input Threshold Bar (-60..0 dB)
+// Draggable Input Threshold Bar (-60..0 dB)
 function setVadFromClientX(clientX){
   const bar = document.getElementById('vadBar');
   const rect = bar.getBoundingClientRect();
@@ -903,310 +1429,452 @@ function setVadFromClientX(clientX){
   updateMicDsp({threshold_db: db});
   renderVadBar(S ? S.mic_input_db : -60, db, S ? S.mic_gate_open : false);
 }
-function startVadDrag(ev){
-  draggingVad = true;
-  setVadFromClientX(ev.clientX);
-}
-window.addEventListener('mousemove', e => { if(draggingVad) setVadFromClientX(e.clientX); });
+function startVadDrag(ev){ draggingVad = true; setVadFromClientX(ev.clientX); }
+window.addEventListener('mousemove', ev => { if(draggingVad) setVadFromClientX(ev.clientX); });
 window.addEventListener('mouseup', () => { draggingVad = false; });
-function onVadKey(e){
+function onVadKey(ev){
   if(!S) return;
-  if(e.key === 'ArrowLeft' || e.key === 'ArrowRight'){
-    e.preventDefault();
-    const step = e.shiftKey ? 0.5 : 2.0;
-    const next = Math.max(-60, Math.min(0, S.config.mic_dsp.threshold_db + (e.key==='ArrowRight'?step:-step)));
+  if(ev.key === 'ArrowLeft' || ev.key === 'ArrowRight'){
+    ev.preventDefault();
+    const step = ev.shiftKey ? 0.5 : 2.0;
+    const next = Math.max(-60, Math.min(0, S.config.mic_dsp.threshold_db + (ev.key==='ArrowRight'?step:-step)));
     updateMicDsp({threshold_db: next});
   }
 }
-function renderVadBar(inDb, threshDb, open){
-  const pctIn = Math.max(0, Math.min(100, ((inDb + 60) / 60) * 100));
-  const pctTh = Math.max(0, Math.min(100, ((threshDb + 60) / 60) * 100));
+function renderVadBar(liveDb, threshDb, isOpen){
+  const lvPct = Math.max(0, Math.min(100, ((liveDb + 60) / 60) * 100));
+  const thPct = Math.max(0, Math.min(100, ((threshDb + 60) / 60) * 100));
   const lv = document.getElementById('vadLevel');
-  lv.style.width = pctIn + '%';
-  lv.className = 'vad-level' + (open ? ' open' : '');
-  document.getElementById('vadZone').style.width = pctTh + '%';
-  document.getElementById('vadMarker').style.left = pctTh + '%';
-  document.getElementById('vadLiveDb').textContent = inDb.toFixed(1) + ' dB';
+  lv.style.width = lvPct.toFixed(1) + '%';
+  lv.classList.toggle('open', isOpen);
+  document.getElementById('vadZone').style.width = thPct.toFixed(1) + '%';
+  document.getElementById('vadMarker').style.left = thPct.toFixed(1) + '%';
+  document.getElementById('vadLiveDb').textContent = liveDb.toFixed(1) + ' dB';
+  const badge = document.getElementById('vadGateBadge');
+  badge.className = isOpen ? 'live-tag' : 'idle-tag';
+  badge.textContent = isOpen ? t('vad_open') : t('vad_closed');
   if(!activeFocus.has('vadThreshNum')) document.getElementById('vadThreshNum').value = threshDb.toFixed(1);
-  const b = document.getElementById('vadGateBadge');
-  b.className = open ? 'live-tag' : 'idle-tag';
-  b.textContent = open ? t('vad_open') : t('vad_closed');
 }
 
+// Network Save
 function saveNet(){
   patchConfig({
-    target_ip: document.getElementById('targetIp').value.trim(),
+    target_ip: document.getElementById('targetIp').value.trim() || 'auto',
     game_port: parseInt(document.getElementById('gamePort').value) || 48200,
     chat_port: parseInt(document.getElementById('chatPort').value) || 48201,
     mic_port: parseInt(document.getElementById('micPort').value) || 48202,
     fec_enabled: document.getElementById('fecChk').checked,
-    auto_start: document.getElementById('autoChk').checked
+    auto_start: document.getElementById('autoChk').checked,
   });
 }
-function pickDiscoveredIp(ip){
+function useAutoIp(){
+  document.getElementById('targetIp').value = 'auto';
+  patchConfig({target_ip: 'auto'});
+}
+function selectObsPeer(ip){
   document.getElementById('targetIp').value = ip;
   patchConfig({target_ip: ip});
 }
 function copyDockUrl(){
   const txt = document.getElementById('dockUrlTxt').textContent;
-  navigator.clipboard?.writeText(txt);
-  const btn = document.getElementById('copyDockBtn');
-  btn.textContent = t('copied');
-  setTimeout(() => btn.textContent = t('btn_copy'), 1400);
+  navigator.clipboard.writeText(txt).then(() => {
+    const b = document.getElementById('copyDockBtn');
+    b.textContent = t('copied');
+    setTimeout(() => b.textContent = t('btn_copy'), 1400);
+  });
 }
 
-let lastAppSignature = '';
+// Renderers
+let lastAppsSig = '', lastMicsSig = '', lastCamsSig = '', lastProfsSig = '', lastRulesSig = '', lastExesSig = '';
+
 function renderApps(s){
-  const map = new Map();
-  for(const a of s.apps) map.set(a.exe_name.toLowerCase(), a);
-  for(const k of Object.keys(s.config.app_routes || {})){
-    if(!map.has(k)) map.set(k, {exe_name: k, pids: [], is_playing: false, has_icon: false});
+  const merged = [];
+  const seen = new Set();
+  for(const a of s.apps){
+    const k = a.exe_name.toLowerCase();
+    seen.add(k);
+    merged.push({
+      exe: a.exe_name, key: k, playing: a.is_playing, hasIcon: a.has_icon,
+      route: s.config.app_routes[k] || 'game',
+      vol: s.config.app_volumes_pct[k] !== undefined ? s.config.app_volumes_pct[k] : 100.0
+    });
   }
-
-  // Only rebuild DOM if app list/routes changed (keeps sliders & numeric inputs smooth!)
-  const sig = JSON.stringify({
-    keys: [...map.entries()].map(([k,v]) => [k, v.is_playing, v.has_icon, s.config.app_routes[k]||'game']),
-    unit: s.config.volume_unit,
-    lang: curLang
-  });
-  if(sig === lastAppSignature){
-    // Just refresh volume readouts for unfocused app inputs
-    for(const [k] of map.entries()){
-      const safe = k.replace(/[^a-z0-9]/g,'_');
-      const v = (s.config.app_volumes_pct && s.config.app_volumes_pct[k]) ?? 100;
-      const inp = document.getElementById('anum_' + safe);
-      if(inp && !activeFocus.has(inp.id)) inp.value = fmtVol(v);
+  for(const [k, route] of Object.entries(s.config.app_routes)){
+    if(!seen.has(k)){
+      merged.push({
+        exe: k, key: k, playing: false, hasIcon: false, route,
+        vol: s.config.app_volumes_pct[k] !== undefined ? s.config.app_volumes_pct[k] : 100.0
+      });
     }
+  }
+  const sig = JSON.stringify(merged.map(m => [m.key, m.playing, m.hasIcon, m.route, Math.round(m.vol*10), s.config.volume_unit, curLang]));
+  if(sig === lastAppsSig) return;
+  lastAppsSig = sig;
+
+  const box = document.getElementById('appList');
+  if(!merged.length){
+    box.innerHTML = `<div class="subtitle" style="padding:14px;text-align:center">${escHtml(t('apps_empty'))}</div>`;
     return;
   }
-  lastAppSignature = sig;
-
-  const list = document.getElementById('appList');
-  list.innerHTML = '';
-  if(map.size === 0){
-    list.innerHTML = `<div class="subtitle" style="padding:10px 4px">${t('apps_empty')}</div>`;
-    return;
-  }
-
-  for(const [key, app] of map.entries()){
-    const route = (s.config.app_routes && s.config.app_routes[key]) || 'game';
-    const vol = (s.config.app_volumes_pct && s.config.app_volumes_pct[key]) ?? 100.0;
-    const safe = key.replace(/[^a-z0-9]/g,'_');
-    const numId = 'anum_' + safe;
-    const row = document.createElement('div');
-    row.className = 'app-row route-' + route;
-    const icoHtml = app.has_icon
-      ? `<img src="/api/icon?exe=${encodeURIComponent(key)}" width="22" height="22" alt=""/>`
-      : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
-    row.innerHTML = `
+  box.innerHTML = merged.map((m, idx) => {
+    const numId = 'appVolNum_' + idx;
+    const iconHtml = m.hasIcon
+      ? `<img class="app-icon" src="/api/icon?exe=${encodeURIComponent(m.key)}" alt=""/>`
+      : `<div class="app-icon-fb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/></svg></div>`;
+    const tag = m.playing ? `<span class="live-tag">ACTIVE</span>` : `<span class="idle-tag">IDLE</span>`;
+    return `<div class="app-row">
       <div class="app-row-top">
-        <div class="app-id">
-          <div class="app-ico">${icoHtml}</div>
-          <span class="app-name" translate="no" title="${app.exe_name}">${app.exe_name}</span>
-          ${app.is_playing ? '<span class="live-tag">LIVE</span>' : '<span class="idle-tag">IDLE</span>'}
-        </div>
-        <div class="route-seg" role="group" aria-label="Route ${app.exe_name}">
-          <button type="button" class="${route==='game'?'r-game':''}" onclick="setAppRoute('${key}','game')">${t('route_game')}</button>
-          <button type="button" class="${route==='chat'?'r-chat':''}" onclick="setAppRoute('${key}','chat')">${t('route_chat')}</button>
-          <button type="button" class="${route==='private'?'r-priv':''}" onclick="setAppRoute('${key}','private')">${t('route_private')}</button>
+        <div class="app-ident">${iconHtml}<span class="app-name" translate="no">${escHtml(m.exe)}</span>${tag}</div>
+        <div class="route-seg" role="group">
+          <button type="button" class="r-game ${m.route==='game'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','game')">${escHtml(t('route_game'))}</button>
+          <button type="button" class="r-chat ${m.route==='chat'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','chat')">${escHtml(t('route_chat'))}</button>
+          <button type="button" class="r-private ${m.route==='private'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','private')">${escHtml(t('route_private'))}</button>
         </div>
       </div>
-      <div class="app-vol-ctrl">
-        <input class="h-slider" style="flex:1" type="range" min="0" max="200" step="0.5" value="${vol}" aria-label="${app.exe_name} Volume"
-               oninput="onAppVolSlide('${key}', this.value, '${numId}')"
-               ondblclick="post('/api/app_vol',{exe_name:'${key}',volume_pct:100})"/>
-        <input id="${numId}" class="num-input num" style="width:74px;padding:3px 5px;font-size:12px" type="text" inputmode="decimal" value="${fmtVol(vol)}"
-               onkeydown="if(event.key==='Enter')this.blur()" onblur="commitAppVolNum('${key}', this)"/>
-      </div>`;
-    list.appendChild(row);
+      ${m.route !== 'private' ? `<div class="app-vol-row">
+        <input class="h-slider" style="flex:1" type="range" min="0" max="200" step="0.5" value="${m.vol}"
+               oninput="onAppVolSlide('${escAttr(m.exe)}',this.value,'${numId}')" ondblclick="post('/api/app_vol',{exe_name:'${escAttr(m.exe)}',volume_pct:100})"/>
+        <input id="${numId}" class="num-input num" style="width:74px" type="text" value="${escHtml(fmtVol(m.vol))}"
+               onkeydown="if(event.key==='Enter')this.blur()" onblur="commitAppVolNum('${escAttr(m.exe)}',this)"/>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderProfilesAndRules(s){
+  const pSig = JSON.stringify([s.config.profiles.map(p=>[p.id,p.name_th,p.name_en]), s.config.active_profile, s.config.default_profile_id, s.config.lang]);
+  if(pSig !== lastProfsSig){
+    lastProfsSig = pSig;
+    const isTh = s.config.lang === 'th';
+    document.getElementById('profileList').innerHTML = s.config.profiles.map(p => {
+      const label = isTh ? p.name_th : p.name_en;
+      return `<button type="button" class="profile-chip ${s.config.active_profile===p.id?'active':''}" onclick="post('/api/profile',{id:'${escAttr(p.id)}'})">${escHtml(label)}</button>`;
+    }).join('');
+    document.getElementById('delProfBtn').disabled = s.config.profiles.length <= 1;
+
+    const opts = s.config.profiles.map(p => `<option value="${escAttr(p.id)}">${escHtml(isTh ? p.name_th : p.name_en)}</option>`).join('');
+    const defSel = document.getElementById('defaultProfSelect');
+    defSel.innerHTML = opts;
+    defSel.value = s.config.default_profile_id;
+
+    const rSel = document.getElementById('ruleProfSelect');
+    const prev = rSel.value;
+    rSel.innerHTML = opts;
+    rSel.value = prev || s.config.profiles[0].id;
+  }
+
+  const autoBadge = document.getElementById('autoGameBadge');
+  if(s.auto_profile_game){
+    autoBadge.style.display = 'inline-flex';
+    autoBadge.textContent = `${t('auto_game_badge')} ${s.auto_profile_game}`;
+  } else {
+    autoBadge.style.display = 'none';
+  }
+
+  // Running executables dropdown for 1-click game rule selection
+  const eSig = JSON.stringify([s.running_exes, curLang]);
+  if(eSig !== lastExesSig){
+    lastExesSig = eSig;
+    const pick = document.getElementById('runningExePick');
+    pick.innerHTML = `<option value="">${escHtml(t('pick_running_exe'))}</option>`
+      + s.running_exes.map(e => `<option value="${escAttr(e)}">${escHtml(e)}</option>`).join('');
+  }
+
+  // User-defined game rules list
+  const rSig = JSON.stringify([s.config.game_profile_rules, s.config.profiles.map(p=>[p.id,p.name_th,p.name_en]), s.config.lang, curLang]);
+  if(rSig !== lastRulesSig){
+    lastRulesSig = rSig;
+    const isTh = s.config.lang === 'th';
+    const box = document.getElementById('gameRulesList');
+    if(!s.config.game_profile_rules.length){
+      box.innerHTML = `<div class="subtitle" style="padding:8px 2px">${escHtml(t('rules_empty'))}</div>`;
+    } else {
+      box.innerHTML = s.config.game_profile_rules.map(r => {
+        const prof = s.config.profiles.find(p => p.id === r.profile_id);
+        const pname = prof ? (isTh ? prof.name_th : prof.name_en) : r.profile_id;
+        return `<div class="rule-item">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong class="num" translate="no">${escHtml(r.exe_name)}</strong>
+            <span class="subtitle">→</span>
+            <span class="profile-chip active" style="pointer-events:none">${escHtml(pname)}</span>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" onclick="removeGameRule('${escAttr(r.exe_name)}')">${escHtml(t('btn_delete'))}</button>
+        </div>`;
+      }).join('');
+    }
   }
 }
 
-async function render(s){
-  S = s;
-  await loadLang(s.config.lang || 'th');
-
+function renderState(s){
+  const c = s.config;
   document.getElementById('verBadge').textContent = 'v' + s.version;
-  document.getElementById('langTh').className = s.config.lang === 'th' ? 'active' : '';
-  document.getElementById('langEn').className = s.config.lang === 'en' ? 'active' : '';
-  document.getElementById('unitPct').className = s.config.volume_unit === 'pct' ? 'active' : '';
-  document.getElementById('unitDb').className = s.config.volume_unit === 'db' ? 'active' : '';
+  document.body.classList.toggle('adv-on', !!c.advanced_mode);
+  document.getElementById('advBtn').classList.toggle('on', !!c.advanced_mode);
 
-  const lp = document.getElementById('livePill');
-  lp.className = 'status-pill ' + (s.streaming ? 'on' : 'off');
+  document.getElementById('unitPct').classList.toggle('active', c.volume_unit !== 'db');
+  document.getElementById('unitDb').classList.toggle('active', c.volume_unit === 'db');
+  document.getElementById('langTh').classList.toggle('active', c.lang === 'th');
+  document.getElementById('langEn').classList.toggle('active', c.lang === 'en');
+
+  const pill = document.getElementById('livePill');
+  pill.className = 'status-pill ' + (s.streaming ? 'live' : 'off');
   document.getElementById('liveTxt').textContent = s.streaming ? t('status_live') : t('status_stopped');
 
-  const sb = document.getElementById('streamBtn');
-  sb.className = s.streaming ? 'btn-danger' : 'btn-primary';
+  const sbtn = document.getElementById('streamBtn');
+  sbtn.className = 'btn-primary' + (s.streaming ? ' stop' : '');
   document.getElementById('streamBtnTxt').textContent = s.streaming ? t('btn_stop') : t('btn_start');
 
-  // Update Banner
-  const u = s.update_info;
-  document.getElementById('updBtnTxt').textContent = u.state === 'checking' ? t('btn_checking') : t('btn_check_update');
-  document.getElementById('updFoot').textContent = u.message;
+  // Setup Checklist (auto-hides once OBS connected & streaming!)
+  const obsReady = (s.obs_peer && s.obs_peer.startsWith('OBS Connected')) || (s.companion.discovered_obs && s.companion.discovered_obs.length > 0);
+  const hwReady = s.mics.length > 0 || s.cameras.length > 0;
+  const allReady = obsReady && hwReady && s.streaming;
+  const chkEl = document.getElementById('setupChecklist');
+  chkEl.classList.toggle('show', !checklistDismissed && !allReady);
+  document.getElementById('chkStep1').classList.toggle('done', obsReady);
+  document.getElementById('chkStep2').classList.toggle('done', hwReady);
+  document.getElementById('chkStep3').classList.toggle('done', s.streaming);
+
+  // Tab live indicators
+  const micDot = document.getElementById('micTabDot');
+  micDot.className = 'tab-badge' + (c.mic_muted ? ' show warn' : (s.mic_gate_open ? ' show' : ''));
+  const camDot = document.getElementById('camTabDot');
+  camDot.className = 'tab-badge' + (c.camera.privacy_muted ? ' show warn' : (s.camera_status.active ? ' show' : ''));
+
+  // Update & Error banners
   const ub = document.getElementById('updBanner');
-  if(u.state === 'available' || u.state === 'downloading' || u.state === 'installing'){
+  if(s.update_info.state === 'available'){
     ub.classList.add('show');
-    document.getElementById('updTitle').textContent = `PulseLink ${u.latest_version} (${u.current_version} → ${u.latest_version})`;
-    document.getElementById('updSub').textContent = u.message;
-    document.getElementById('updRelLink').href = u.release_url;
+    document.getElementById('updTitle').textContent = `PulseLink ${s.update_info.latest_version} available (${s.update_info.current_version})`;
+    document.getElementById('updSub').textContent = s.update_info.message;
+    document.getElementById('updRelLink').href = s.update_info.release_url;
   } else {
     ub.classList.remove('show');
   }
+  document.getElementById('updBtnTxt').textContent = s.update_info.state === 'checking' ? t('btn_checking') : t('btn_check_update');
+  document.getElementById('updFoot').textContent = s.update_info.message || ('v' + s.version);
 
-  // Error Banner
   const eb = document.getElementById('errBanner');
   if(s.last_error){ eb.textContent = s.last_error; eb.classList.add('show'); }
   else { eb.classList.remove('show'); }
 
-  // Profiles
-  const pl = document.getElementById('profileList');
-  if(pl.childElementCount !== s.config.profiles.length || pl.dataset.lang !== curLang || pl.dataset.act !== s.config.active_profile){
-    pl.innerHTML = '';
-    pl.dataset.lang = curLang;
-    pl.dataset.act = s.config.active_profile;
-    for(const p of s.config.profiles){
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'prof-btn' + (p.id === s.config.active_profile ? ' active' : '');
-      b.textContent = curLang === 'en' ? p.name_en : p.name_th;
-      b.onclick = () => post('/api/profile', {id: p.id});
-      pl.appendChild(b);
-    }
-  }
-  document.getElementById('modeBadge').textContent = s.capture_mode;
-  document.getElementById('obsPeerLbl').textContent = s.obs_peer;
+  // Profiles & Rules
+  renderProfilesAndRules(s);
 
-  // 3 Bus Faders + VU Meters
-  document.getElementById('portGameLbl').textContent = s.config.game_port;
-  document.getElementById('portChatLbl').textContent = s.config.chat_port;
-  document.getElementById('portMicLbl').textContent = s.config.mic_port;
+  // 3-Bus Master Mixer
+  document.getElementById('obsPeerLbl').textContent = s.obs_peer || '-';
+  document.getElementById('modeBadge').textContent = s.capture_mode || '-';
+  document.getElementById('portGameLbl').textContent = c.game_port;
+  document.getElementById('portChatLbl').textContent = c.chat_port;
+  document.getElementById('portMicLbl').textContent = c.mic_port;
 
-  document.getElementById('vuGame').style.height = Math.min(100, Math.round(Math.sqrt(s.game_peak)*100)) + '%';
-  document.getElementById('vuChat').style.height = Math.min(100, Math.round(Math.sqrt(s.chat_peak)*100)) + '%';
-  document.getElementById('vuMic').style.height = Math.min(100, Math.round(Math.sqrt(s.mic_peak)*100)) + '%';
-
-  if(!activeFocus.has('faderGame')) document.getElementById('faderGame').value = s.config.game_volume_pct;
-  if(!activeFocus.has('faderChat')) document.getElementById('faderChat').value = s.config.chat_volume_pct;
-  if(!activeFocus.has('faderMic')) document.getElementById('faderMic').value = s.config.mic_volume_pct;
-  if(!activeFocus.has('numGame')) document.getElementById('numGame').value = fmtVol(s.config.game_volume_pct);
-  if(!activeFocus.has('numChat')) document.getElementById('numChat').value = fmtVol(s.config.chat_volume_pct);
-  if(!activeFocus.has('numMic')) document.getElementById('numMic').value = fmtVol(s.config.mic_volume_pct);
+  if(!activeFocus.has('faderGame')) document.getElementById('faderGame').value = c.game_volume_pct;
+  if(!activeFocus.has('faderChat')) document.getElementById('faderChat').value = c.chat_volume_pct;
+  if(!activeFocus.has('faderMic')) document.getElementById('faderMic').value = c.mic_volume_pct;
+  if(!activeFocus.has('numGame')) document.getElementById('numGame').value = fmtVol(c.game_volume_pct);
+  if(!activeFocus.has('numChat')) document.getElementById('numChat').value = fmtVol(c.chat_volume_pct);
+  if(!activeFocus.has('numMic')) document.getElementById('numMic').value = fmtVol(c.mic_volume_pct);
 
   const setMuteBtn = (id, muted) => {
     const b = document.getElementById(id);
     b.className = 'mute-btn ' + (muted ? 'muted' : 'live');
     b.textContent = muted ? t('muted') : t('active');
   };
-  setMuteBtn('muteGameBtn', s.config.game_muted);
-  setMuteBtn('muteChatBtn', s.config.chat_muted);
-  setMuteBtn('muteMicBtn', s.config.mic_muted);
+  setMuteBtn('muteGameBtn', c.game_muted);
+  setMuteBtn('muteChatBtn', c.chat_muted);
+  setMuteBtn('muteMicBtn', c.mic_muted);
 
-  // Mic Studio controls
-  const mt = document.getElementById('micTestBtn');
-  mt.className = s.mic_test ? 'btn-cyan btn-sm' : 'btn-ghost btn-sm';
+  const vuPct = v => Math.min(100, Math.round(Math.sqrt(Math.max(0, v)) * 100));
+  document.getElementById('vuGame').style.height = vuPct(s.game_peak) + '%';
+  document.getElementById('vuChat').style.height = vuPct(s.chat_peak) + '%';
+  document.getElementById('vuMic').style.height = vuPct(s.mic_peak) + '%';
+
+  renderApps(s);
+
+  // Mic Devices & Controls
+  const mSig = JSON.stringify([s.mics, c.mic_device_id, curLang]);
+  if(mSig !== lastMicsSig){
+    lastMicsSig = mSig;
+    const sel = document.getElementById('micSelect');
+    sel.innerHTML = `<option value="">${escHtml(t('mic_default'))}</option>`
+      + s.mics.map(m => `<option value="${escAttr(m.id)}">${escHtml(m.name)}</option>`).join('');
+    sel.value = c.mic_device_id || '';
+  }
+
+  const mtBtn = document.getElementById('micTestBtn');
+  mtBtn.classList.toggle('active-green', !!s.mic_test);
   document.getElementById('micTestTxt').textContent = s.mic_test ? t('mic_test_on') : t('mic_test_off');
 
-  const ms = document.getElementById('micSelect');
-  const mOpts = [{id:'', name:t('mic_default')}, ...s.mics];
-  if(ms.options.length !== mOpts.length || ms.dataset.lang !== curLang){
-    ms.innerHTML = ''; ms.dataset.lang = curLang;
-    for(const m of mOpts){ const o = document.createElement('option'); o.value=m.id; o.textContent=m.name; ms.appendChild(o); }
-  }
-  ms.value = s.config.mic_device_id || '';
-
-  const d = s.config.mic_dsp;
+  const d = c.mic_dsp;
   document.getElementById('micModeSelect').value = d.input_mode;
   document.getElementById('pttBox').style.display = d.input_mode === 'push_to_talk' ? 'flex' : 'none';
-  document.getElementById('vadBox').style.display = d.input_mode === 'voice_activity' ? 'block' : 'none';
+  document.getElementById('vadBox').style.display = d.input_mode === 'voice_activity' ? 'flex' : 'none';
+
+  // Voice Presets + RNNoise
+  ['raw','broadcast','crisp'].forEach(k => {
+    document.getElementById('vp-' + k).classList.toggle('active', d.voice_preset === k);
+  });
+  const rnCard = document.getElementById('rnnoiseCard');
+  rnCard.classList.toggle('on', !!d.rnnoise_enabled);
+  rnCard.setAttribute('aria-checked', d.rnnoise_enabled ? 'true' : 'false');
 
   if(bindingTarget !== 'ptt') document.getElementById('pttKeyBtn').textContent = d.ptt_key_label || 'N';
   if(bindingTarget !== 'ptm') document.getElementById('ptmKeyBtn').textContent = d.ptm_key_label || t('key_none');
-  if(bindingTarget !== 'mute') document.getElementById('muteHkBtn').textContent = s.config.mic_mute_hotkey_label || t('key_none');
+  if(bindingTarget !== 'mute') document.getElementById('muteHkBtn').textContent = c.mic_mute_hotkey_label || t('key_none');
+  if(bindingTarget !== 'cam') document.getElementById('camHkBtn').textContent = c.camera.privacy_hotkey_label || t('key_none');
 
-  if(!activeFocus.has('pttHoldNum')) document.getElementById('pttHoldNum').value = d.ptt_release_ms;
-  document.getElementById('pttHoldRange').value = d.ptt_release_ms;
+  if(!activeFocus.has('pttHoldRange')) document.getElementById('pttHoldRange').value = d.ptt_release_ms;
+  if(!activeFocus.has('pttHoldNum')) document.getElementById('pttHoldNum').value = Math.round(d.ptt_release_ms);
+  if(!draggingVad) renderVadBar(s.mic_input_db, d.threshold_db, s.mic_gate_open);
 
-  if(d.input_mode === 'voice_activity' && !draggingVad){
-    renderVadBar(s.mic_input_db, d.threshold_db, s.mic_gate_open);
-  }
-
-  document.getElementById('micGainRange').value = d.gain_db;
-  if(!activeFocus.has('micGainNum')) document.getElementById('micGainNum').value = d.gain_db;
+  if(!activeFocus.has('micGainRange')) document.getElementById('micGainRange').value = d.gain_db;
+  if(!activeFocus.has('micGainNum')) document.getElementById('micGainNum').value = d.gain_db.toFixed(1);
   document.getElementById('hpfChk').checked = d.hpf_enabled;
   document.getElementById('limChk').checked = d.limiter_enabled;
   document.getElementById('eqChk').checked = d.eq_enabled;
-  document.getElementById('eqLowRange').value = d.eq_low_db;
-  document.getElementById('eqMidRange').value = d.eq_mid_db;
-  document.getElementById('eqHighRange').value = d.eq_high_db;
-  if(!activeFocus.has('eqLowNum')) document.getElementById('eqLowNum').value = d.eq_low_db;
-  if(!activeFocus.has('eqMidNum')) document.getElementById('eqMidNum').value = d.eq_mid_db;
-  if(!activeFocus.has('eqHighNum')) document.getElementById('eqHighNum').value = d.eq_high_db;
+  if(!activeFocus.has('eqLowRange')) document.getElementById('eqLowRange').value = d.eq_low_db;
+  if(!activeFocus.has('eqLowNum')) document.getElementById('eqLowNum').value = d.eq_low_db.toFixed(1);
+  if(!activeFocus.has('eqMidRange')) document.getElementById('eqMidRange').value = d.eq_mid_db;
+  if(!activeFocus.has('eqMidNum')) document.getElementById('eqMidNum').value = d.eq_mid_db.toFixed(1);
+  if(!activeFocus.has('eqHighRange')) document.getElementById('eqHighRange').value = d.eq_high_db;
+  if(!activeFocus.has('eqHighNum')) document.getElementById('eqHighNum').value = d.eq_high_db.toFixed(1);
 
   document.getElementById('compChk').checked = d.comp_enabled;
-  document.getElementById('compGrLbl').textContent = 'GR: ' + s.mic_comp_gr_db.toFixed(1) + ' dB';
-  document.getElementById('compThRange').value = d.comp_threshold_db;
-  document.getElementById('compRatioRange').value = d.comp_ratio;
-  document.getElementById('compMkRange').value = d.comp_makeup_db;
-  if(!activeFocus.has('compThNum')) document.getElementById('compThNum').value = d.comp_threshold_db;
-  if(!activeFocus.has('compRatioNum')) document.getElementById('compRatioNum').value = d.comp_ratio;
-  if(!activeFocus.has('compMkNum')) document.getElementById('compMkNum').value = d.comp_makeup_db;
+  document.getElementById('compGrLbl').textContent = `GR: ${s.mic_comp_gr_db.toFixed(1)} dB`;
+  if(!activeFocus.has('compThRange')) document.getElementById('compThRange').value = d.comp_threshold_db;
+  if(!activeFocus.has('compThNum')) document.getElementById('compThNum').value = d.comp_threshold_db.toFixed(0);
+  if(!activeFocus.has('compRatioRange')) document.getElementById('compRatioRange').value = d.comp_ratio;
+  if(!activeFocus.has('compRatioNum')) document.getElementById('compRatioNum').value = d.comp_ratio.toFixed(1);
+  if(!activeFocus.has('compMkRange')) document.getElementById('compMkRange').value = d.comp_makeup_db;
+  if(!activeFocus.has('compMkNum')) document.getElementById('compMkNum').value = d.comp_makeup_db.toFixed(1);
 
   // Auto-Ducking
-  const dk = s.config.ducking;
-  document.getElementById('duckChk').checked = dk.enabled;
-  const dkDis = !dk.enabled;
-  document.getElementById('duckTarget').value = dk.target;
-  document.getElementById('duckTarget').disabled = dkDis;
-  document.getElementById('duckCtrlWrap').className = 'eq-grid' + (dkDis ? ' is-disabled' : '');
-  for(const id of ['duckAmtRange','duckAttRange','duckRelRange','duckAmtNum','duckAttNum','duckRelNum']){
-    document.getElementById(id).disabled = dkDis;
-  }
-  document.getElementById('duckAmtRange').value = dk.amount_db;
-  document.getElementById('duckAttRange').value = dk.attack_ms;
-  document.getElementById('duckRelRange').value = dk.release_ms;
-  if(!activeFocus.has('duckAmtNum')) document.getElementById('duckAmtNum').value = dk.amount_db;
-  if(!activeFocus.has('duckAttNum')) document.getElementById('duckAttNum').value = dk.attack_ms;
-  if(!activeFocus.has('duckRelNum')) document.getElementById('duckRelNum').value = dk.release_ms;
+  document.getElementById('duckChk').checked = c.ducking.enabled;
+  document.getElementById('duckTarget').value = c.ducking.target;
+  document.getElementById('duckCtrlWrap').style.opacity = c.ducking.enabled ? '1' : '.45';
+  if(!activeFocus.has('duckAmtRange')) document.getElementById('duckAmtRange').value = c.ducking.amount_db;
+  if(!activeFocus.has('duckAmtNum')) document.getElementById('duckAmtNum').value = c.ducking.amount_db.toFixed(1);
+  if(!activeFocus.has('duckAttRange')) document.getElementById('duckAttRange').value = c.ducking.attack_ms;
+  if(!activeFocus.has('duckAttNum')) document.getElementById('duckAttNum').value = Math.round(c.ducking.attack_ms);
+  if(!activeFocus.has('duckRelRange')) document.getElementById('duckRelRange').value = c.ducking.release_ms;
+  if(!activeFocus.has('duckRelNum')) document.getElementById('duckRelNum').value = Math.round(c.ducking.release_ms);
 
-  // Network & Companion
+  // Camera Tab Controls
+  const cam = c.camera;
+  const cs = s.camera_status;
+  const cSig = JSON.stringify([s.cameras, cam.device_sym_link, curLang]);
+  if(cSig !== lastCamsSig){
+    lastCamsSig = cSig;
+    const cSel = document.getElementById('camSelect');
+    if(!s.cameras.length){
+      cSel.innerHTML = `<option value="">${escHtml(t('cam_none'))}</option>`;
+    } else {
+      cSel.innerHTML = `<option value="">${escHtml(t('cam_first_auto'))}</option>`
+        + s.cameras.map(k => `<option value="${escAttr(k.sym_link)}">${escHtml(k.name)}</option>`).join('');
+    }
+    cSel.value = cam.device_sym_link || '';
+  }
+
+  const presetVal = `${cam.width}x${cam.height}x${cam.fps}`;
+  const cpSel = document.getElementById('camPresetSelect');
+  if([...cpSel.options].some(o => o.value === presetVal)) cpSel.value = presetVal;
+  document.getElementById('camEnableChk').checked = cam.enabled;
+  document.getElementById('camMirrorChk').checked = cam.mirror;
+
+  const pBtn = document.getElementById('camPrivacyBtn');
+  pBtn.classList.toggle('active-red', !!cam.privacy_muted);
+  document.getElementById('camPrivacyTxt').textContent = cam.privacy_muted ? t('cam_privacy_on') : t('cam_privacy_off');
+
+  const liveHud = document.getElementById('camLiveHud');
+  if(cam.privacy_muted){
+    liveHud.className = 'hud-pill muted num';
+    liveHud.textContent = 'PRIVACY MUTED';
+  } else if(cs.active){
+    liveHud.className = 'hud-pill live num';
+    liveHud.textContent = `LIVE ${cs.actual_width}×${cs.actual_height} @ ${cs.actual_fps.toFixed(0)}fps • ${cs.native_mjpeg?'MJPEG 0% CPU':'Encoded'}`;
+  } else {
+    liveHud.className = 'hud-pill num';
+    liveHud.textContent = 'STANDBY (LED OFF)';
+  }
+  document.getElementById('camObsHud').textContent = `OBS: ${cs.obs_viewers}`;
+  syncCamPreview();
+
+  // Camera Advanced Props
+  if(!activeFocus.has('camSyncRange')) document.getElementById('camSyncRange').value = cam.lip_sync_ms;
+  if(!activeFocus.has('camSyncNum')) document.getElementById('camSyncNum').value = cam.lip_sync_ms;
+
+  const br = cs.brightness_range;
+  const bRange = document.getElementById('camBrightRange');
+  bRange.disabled = !br.supported;
+  if(br.supported){
+    bRange.min = br.min; bRange.max = br.max; bRange.step = br.step;
+    const bv = cam.brightness !== null && cam.brightness !== undefined ? cam.brightness : br.current;
+    if(!activeFocus.has('camBrightRange')) bRange.value = bv;
+    document.getElementById('camBrightVal').textContent = bv;
+  } else {
+    document.getElementById('camBrightVal').textContent = t('cam_prop_unsupported');
+  }
+
+  const er = cs.exposure_range;
+  const eRange = document.getElementById('camExpRange');
+  eRange.disabled = !er.supported || cam.exposure_auto;
+  document.getElementById('camExpAutoChk').checked = cam.exposure_auto;
+  if(er.supported){
+    eRange.min = er.min; eRange.max = er.max; eRange.step = er.step;
+    if(!activeFocus.has('camExpRange')) eRange.value = cam.exposure;
+  }
+
+  const fr = cs.focus_range;
+  const fRange = document.getElementById('camFocusRange');
+  fRange.disabled = !fr.supported || cam.focus_auto;
+  document.getElementById('camFocusAutoChk').checked = cam.focus_auto;
+  if(fr.supported){
+    fRange.min = fr.min; fRange.max = fr.max; fRange.step = fr.step;
+    if(!activeFocus.has('camFocusRange')) fRange.value = cam.focus;
+  }
+
+  // Local Audio Cues
+  document.getElementById('cueEnableChk').checked = c.cues.enabled;
+  if(!activeFocus.has('cueVolRange')) document.getElementById('cueVolRange').value = c.cues.volume_pct;
+  document.getElementById('cueVolLbl').textContent = Math.round(c.cues.volume_pct) + '%';
+  document.getElementById('cueMuteChk').checked = c.cues.mute_beeps;
+  document.getElementById('cuePttChk').checked = c.cues.ptt_clicks;
+
+  // Network & Moonlight Companion
   if(!netLoaded){
-    document.getElementById('targetIp').value = s.config.target_ip;
-    document.getElementById('gamePort').value = s.config.game_port;
-    document.getElementById('chatPort').value = s.config.chat_port;
-    document.getElementById('micPort').value = s.config.mic_port;
-    document.getElementById('fecChk').checked = s.config.fec_enabled;
-    document.getElementById('autoChk').checked = s.config.auto_start;
     netLoaded = true;
+    document.getElementById('targetIp').value = c.target_ip;
+    document.getElementById('gamePort').value = c.game_port;
+    document.getElementById('chatPort').value = c.chat_port;
+    document.getElementById('micPort').value = c.mic_port;
+    document.getElementById('fecChk').checked = c.fec_enabled;
+    document.getElementById('autoChk').checked = c.auto_start;
   }
   document.getElementById('sunshineLbl').textContent = s.companion.sunshine_label || '-';
-  document.getElementById('dockUrlTxt').textContent = `http://${s.companion.lan_ip || '127.0.0.1'}:${s.config.web_port}`;
+  document.getElementById('dockUrlTxt').textContent = `http://${s.companion.lan_ip || '127.0.0.1'}:${c.web_port}`;
   document.getElementById('pktStats').textContent = `TX: Game ${s.game_packets} • Chat ${s.chat_packets} • Mic ${s.mic_packets}`;
 
-  const obsEl = document.getElementById('obsPeersList');
-  if(s.companion.discovered_obs && s.companion.discovered_obs.length > 0){
-    obsEl.innerHTML = '';
-    for(const p of s.companion.discovered_obs){
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'peer-chip';
-      b.textContent = `${p.hostname} (${p.ip})`;
-      b.onclick = () => pickDiscoveredIp(p.ip);
-      obsEl.appendChild(b);
-    }
+  const peersEl = document.getElementById('obsPeersList');
+  if(s.companion.discovered_obs && s.companion.discovered_obs.length){
+    peersEl.innerHTML = s.companion.discovered_obs.map(p =>
+      `<button type="button" class="peer-pill num" onclick="selectObsPeer('${escAttr(p.ip)}')">${escHtml(p.hostname)} (${escHtml(p.ip)})</button>`
+    ).join('');
   } else {
-    obsEl.innerHTML = `<span class="subtitle">${t('no_obs_found')}</span>`;
+    peersEl.innerHTML = `<span class="subtitle">${escHtml(t('no_obs_found'))}</span>`;
   }
-
-  renderApps(s);
 }
 
 async function poll(){
   try {
-    const r = await fetch('/api/state');
-    if(r.ok) await render(await r.json());
+    const r = await fetch('/api/state', {cache:'no-store'});
+    if(!r.ok) return;
+    const s = await r.json();
+    S = s;
+    await loadLang(s.config.lang || 'th');
+    renderState(s);
   } catch(e){}
 }
+
+switchTab(curTab);
 poll();
 setInterval(poll, 160);
 </script>

@@ -13,7 +13,7 @@
 | **Chat Bus (เสียงคุย/Discord)** | **PulseLink** | `UDP 48201` | เสียงแอปที่ตั้งเป็น `Chat` เช่น Discord แยกปรับเบา/ปิดใน OBS อิสระ |
 | **Mic Bus (ไมค์คอมเล่นเกม)** | **PulseLink** | `UDP 48202` | เสียงไมค์ผ่าน DSP ใน Rust (PTT/Threshold/HPF/EQ/Comp/Limiter) |
 | **ค้นหาเครื่องอัตโนมัติ** | **PulseLink** | `UDP 48209` | หา IP ระหว่างคอมเล่นเกมกับโน้ตบุ๊ก OBS อัตโนมัติในวง LAN |
-| **แผงควบคุมใน OBS Dock** | **PulseLink** | `TCP 48280` | เปิดหน้ามิกเซอร์ของคอมเล่นเกมแปะไว้ใน OBS บนเครื่องสตรีม |
+| **แผงควบคุมใน OBS Dock + กล้องเว็บแคม** | **PulseLink** | `TCP 48280` | เปิดหน้ามิกเซอร์ใน OBS Dock + ส่งภาพกล้องเว็บแคม MJPEG ไร้ภาระ CPU (`PulseLink Camera Receiver`) |
 
 ---
 
@@ -79,11 +79,15 @@
    - **Color Range**: `Limited (Standard)` · **GPU Hardware Decoding**: ✅ เปิด · **Latency Mode**: `Smooth (Buffered)`
    - **Audio Channels**: เปลี่ยนเป็น **`Disabled (Video Only)`** ← สำคัญมาก! เพื่อไม่ให้เสียงซ้อนกับ PulseLink
 
-### 3.2 เพิ่ม Source เสียง PulseLink ใน OBS (2 หรือ 3 ตัวตามต้องการ)
-กด **`+`** ใน Sources → เลือก **`PulseLink Audio Receiver`**:
-1. **`PulseLink Game`**: Audio Bus = `Game Bus (UDP 48200)` · Gaming PC IP = `auto` *(หรือใส่ IP เช่น `192.168.1.39`)* · Jitter Buffer = `10 ms` (Wi-Fi) / `5 ms` (LAN)
-2. **`PulseLink Chat`** *(ถ้าแยก Discord)*: Audio Bus = `Chat / Voice Bus (UDP 48201)` · Gaming PC IP = `auto`
-3. **`PulseLink Mic`**: Audio Bus = `Gaming PC Mic (UDP 48202)` · Gaming PC IP = `auto`
+### 3.2 เพิ่ม Source เสียงและกล้อง PulseLink ใน OBS
+1. **เพิ่มเสียง:** กด **`+`** ใน Sources → เลือก **`PulseLink Audio Receiver`**:
+   - **`PulseLink Game`**: Audio Bus = `Game Bus (UDP 48200)` · Gaming PC IP = `auto` · Jitter Buffer = `10 ms` (Wi-Fi) / `5 ms` (LAN)
+   - **`PulseLink Chat`** *(ถ้าแยก Discord)*: Audio Bus = `Chat / Voice Bus (UDP 48201)` · Gaming PC IP = `auto`
+   - **`PulseLink Mic`**: Audio Bus = `Gaming PC Mic (UDP 48202)` · Gaming PC IP = `auto`
+2. **เพิ่มกล้องเว็บแคมจากคอมเล่นเกม (ใหม่ใน v2.0!):** กด **`+`** ใน Sources → เลือก **`PulseLink Camera Receiver`**:
+   - ปล่อย **Gaming PC IP = `auto`** และ **Port = `48280`** (จับคู่ IP อัตโนมัติและใช้พอร์ตเดิม ไม่ต้องตั้ง Firewall เพิ่ม)
+   - ปรับเลือกกล้อง ความละเอียด (`720p30` แนะนำสำหรับ Wi-Fi), Mirror, ปุ่ม Privacy Mute และ Lip-Sync ได้จากแท็บ **`กล้อง`** ใน PulseLink Studio
+   - เมื่อปิดตา (ซ่อนซอร์ส) หรือปิด OBS ตัวกล้องฝั่งเครื่องเกมจะปิดตัวเองและ **ไฟ LED กล้องดับอัตโนมัติ** ทันที!
 
 ### 3.3 ติดแผงควบคุม PulseLink ไว้ใน OBS (Custom Browser Dock)
 1. ใน OBS ไปที่ **แถบเครื่องมือ (Docks) → Custom Browser Docks...**

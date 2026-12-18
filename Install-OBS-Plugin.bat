@@ -11,7 +11,7 @@ mkdir "%DST%" 2>nul
 copy /Y "%SRC%" "%DST%\pulselink-obs.dll"
 if %errorlevel% equ 0 (
     echo [OK] Installed pulselink-obs.dll to %DST%
-    echo Restart OBS Studio and add source: "PulseLink Audio Receiver"
+    echo Restart OBS Studio and add sources: "PulseLink Audio Receiver" / "PulseLink Camera Receiver"
 ) else (
     echo [ERROR] Close OBS Studio before installing the plugin.
 )

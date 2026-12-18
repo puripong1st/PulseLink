@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-studio"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 
 [[bin]]
@@ -12,6 +12,7 @@ pulselink-proto = { path = "../pulselink-proto" }
 pulselink-dsp = { path = "../pulselink-dsp" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+jpeg-encoder = "0.7"
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "implement",
@@ -21,10 +22,13 @@ windows = { version = "0.58", features = [
     "Win32_System_Com",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_Multimedia",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_DirectShow",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Networking_WinHttp",
     "Win32_UI_Shell",

@@ -1,12 +1,12 @@
-use pulselink_dsp::{AutoDuckConfig, MicDspConfig, MicInputMode};
+use pulselink_dsp::{AutoDuckConfig, CueKind, MicDspConfig, MicInputMode};
 use pulselink_proto::{
     DEFAULT_CHAT_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT, DEFAULT_WEB_PORT,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_REPO: &str = "puripong1st/PulseLink";
@@ -34,10 +34,119 @@ pub struct QuickProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameProfileRule {
+    pub exe_name: String,
+    pub profile_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioCueConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_cue_vol")]
+    pub volume_pct: f32,
+    #[serde(default = "default_true")]
+    pub mute_beeps: bool,
+    #[serde(default)]
+    pub ptt_clicks: bool,
+}
+
+impl Default for AudioCueConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume_pct: 45.0,
+            mute_beeps: true,
+            ptt_clicks: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub device_sym_link: String,
+    #[serde(default = "default_cam_w")]
+    pub width: u32,
+    #[serde(default = "default_cam_h")]
+    pub height: u32,
+    #[serde(default = "default_cam_fps")]
+    pub fps: u32,
+    #[serde(default)]
+    pub mirror: bool,
+    #[serde(default)]
+    pub privacy_muted: bool,
+    #[serde(default)]
+    pub privacy_hotkey_vk: u32,
+    #[serde(default)]
+    pub privacy_hotkey_label: String,
+    #[serde(default)]
+    pub lip_sync_ms: i32,
+    #[serde(default)]
+    pub brightness: Option<i32>,
+    #[serde(default = "default_true")]
+    pub exposure_auto: bool,
+    #[serde(default = "default_exposure")]
+    pub exposure: i32,
+    #[serde(default = "default_true")]
+    pub focus_auto: bool,
+    #[serde(default)]
+    pub focus: i32,
+}
+
+impl Default for CameraConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            device_sym_link: String::new(),
+            width: 1280,
+            height: 720,
+            fps: 30,
+            mirror: false,
+            privacy_muted: false,
+            privacy_hotkey_vk: 0,
+            privacy_hotkey_label: String::new(),
+            lip_sync_ms: 0,
+            brightness: None,
+            exposure_auto: true,
+            exposure: -5,
+            focus_auto: true,
+            focus: 0,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_cue_vol() -> f32 {
+    45.0
+}
+fn default_cam_w() -> u32 {
+    1280
+}
+fn default_cam_h() -> u32 {
+    720
+}
+fn default_cam_fps() -> u32 {
+    30
+}
+fn default_exposure() -> i32 {
+    -5
+}
+fn default_profile_id() -> String {
+    "chatting".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudioConfig {
     pub lang: String,        // "th" | "en"
     pub volume_unit: String, // "pct" | "db"
-    pub target_ip: String,
+    #[serde(default)]
+    pub advanced_mode: bool,
+    pub target_ip: String, // "auto" or explicit IPv4
     pub game_port: u16,
     pub chat_port: u16,
     pub mic_port: u16,
@@ -58,7 +167,15 @@ pub struct StudioConfig {
     pub mic_dsp: MicDspConfig,
     pub ducking: AutoDuckConfig,
     pub active_profile: String,
+    #[serde(default = "default_profile_id")]
+    pub default_profile_id: String,
     pub profiles: Vec<QuickProfile>,
+    #[serde(default)]
+    pub game_profile_rules: Vec<GameProfileRule>,
+    #[serde(default)]
+    pub cues: AudioCueConfig,
+    #[serde(default)]
+    pub camera: CameraConfig,
 }
 
 fn default_profiles() -> Vec<QuickProfile> {
@@ -70,6 +187,7 @@ fn default_profiles() -> Vec<QuickProfile> {
     comp_mic.input_mode = MicInputMode::PushToTalk;
     comp_mic.ptt_vk = 0x4E; // N
     comp_mic.ptt_key_label = "N".to_string();
+    comp_mic.apply_voice_preset("crisp");
 
     let mut chat_routes = HashMap::new();
     chat_routes.insert("discord.exe".to_string(), AppRoute::Chat);
@@ -77,10 +195,12 @@ fn default_profiles() -> Vec<QuickProfile> {
     let mut chat_mic = MicDspConfig::default();
     chat_mic.input_mode = MicInputMode::VoiceActivity;
     chat_mic.threshold_db = -38.0;
+    chat_mic.apply_voice_preset("broadcast");
 
     let mut music_mic = MicDspConfig::default();
     music_mic.input_mode = MicInputMode::VoiceActivity;
     music_mic.threshold_db = -36.0;
+    music_mic.apply_voice_preset("broadcast");
 
     vec![
         QuickProfile {
@@ -92,7 +212,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             mic_volume_pct: 100.0,
             app_routes: comp_routes,
             app_volumes_pct: HashMap::new(),
-            ducking: AutoDuckConfig::default(), // OFF by default
+            ducking: AutoDuckConfig::default(),
             mic_dsp: comp_mic,
         },
         QuickProfile {
@@ -104,7 +224,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             mic_volume_pct: 100.0,
             app_routes: chat_routes,
             app_volumes_pct: HashMap::new(),
-            ducking: AutoDuckConfig::default(), // OFF by default (user toggleable)
+            ducking: AutoDuckConfig::default(),
             mic_dsp: chat_mic,
         },
         QuickProfile {
@@ -129,7 +249,8 @@ impl Default for StudioConfig {
         Self {
             lang: "th".to_string(),
             volume_unit: "pct".to_string(),
-            target_ip: "192.168.1.41".to_string(),
+            advanced_mode: false,
+            target_ip: "auto".to_string(),
             game_port: DEFAULT_GAME_PORT,
             chat_port: DEFAULT_CHAT_PORT,
             mic_port: DEFAULT_MIC_PORT,
@@ -150,7 +271,11 @@ impl Default for StudioConfig {
             mic_dsp: active.mic_dsp,
             ducking: active.ducking,
             active_profile: "chatting".to_string(),
+            default_profile_id: "chatting".to_string(),
             profiles,
+            game_profile_rules: Vec::new(), // User-defined only!
+            cues: AudioCueConfig::default(),
+            camera: CameraConfig::default(),
         }
     }
 }
@@ -166,7 +291,16 @@ impl StudioConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<StudioConfig>(&text) {
+            if let Ok(mut cfg) = serde_json::from_str::<StudioConfig>(&text) {
+                if cfg.profiles.is_empty() {
+                    cfg.profiles = default_profiles();
+                }
+                if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile) {
+                    cfg.active_profile = cfg.profiles[0].id.clone();
+                }
+                if !cfg.profiles.iter().any(|p| p.id == cfg.default_profile_id) {
+                    cfg.default_profile_id = cfg.active_profile.clone();
+                }
                 return cfg;
             }
         }
@@ -208,6 +342,97 @@ impl StudioConfig {
         }
         self.save();
     }
+
+    /// Create a new custom profile cloned from the current live settings.
+    pub fn create_profile(&mut self, name: &str) -> String {
+        let trimmed = name.trim();
+        let label = if trimmed.is_empty() { "Custom Profile" } else { trimmed };
+        let mut idx = 1u32;
+        let id = loop {
+            let candidate = format!("custom_{idx}");
+            if !self.profiles.iter().any(|p| p.id == candidate) {
+                break candidate;
+            }
+            idx += 1;
+        };
+        let prof = QuickProfile {
+            id: id.clone(),
+            name_th: label.to_string(),
+            name_en: label.to_string(),
+            game_volume_pct: self.game_volume_pct,
+            chat_volume_pct: self.chat_volume_pct,
+            mic_volume_pct: self.mic_volume_pct,
+            app_routes: self.app_routes.clone(),
+            app_volumes_pct: self.app_volumes_pct.clone(),
+            ducking: self.ducking.clone(),
+            mic_dsp: self.mic_dsp.clone(),
+        };
+        self.profiles.push(prof);
+        self.active_profile = id.clone();
+        self.save();
+        id
+    }
+
+    pub fn rename_profile(&mut self, id: &str, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
+            p.name_th = trimmed.to_string();
+            p.name_en = trimmed.to_string();
+            self.save();
+            return true;
+        }
+        false
+    }
+
+    pub fn delete_profile(&mut self, id: &str) -> bool {
+        if self.profiles.len() <= 1 {
+            return false;
+        }
+        let before = self.profiles.len();
+        self.profiles.retain(|p| p.id != id);
+        if self.profiles.len() == before {
+            return false;
+        }
+        self.game_profile_rules.retain(|r| r.profile_id != id);
+        if self.active_profile == id {
+            let next_id = self.profiles[0].id.clone();
+            self.apply_profile(&next_id);
+        }
+        if self.default_profile_id == id {
+            self.default_profile_id = self.profiles[0].id.clone();
+        }
+        self.save();
+        true
+    }
+
+    pub fn upsert_game_rule(&mut self, exe_name: &str, profile_id: &str) -> bool {
+        let mut key = exe_name.trim().to_lowercase();
+        if key.is_empty() || !self.profiles.iter().any(|p| p.id == profile_id) {
+            return false;
+        }
+        if !key.ends_with(".exe") {
+            key.push_str(".exe");
+        }
+        if let Some(existing) = self.game_profile_rules.iter_mut().find(|r| r.exe_name == key) {
+            existing.profile_id = profile_id.to_string();
+        } else {
+            self.game_profile_rules.push(GameProfileRule {
+                exe_name: key,
+                profile_id: profile_id.to_string(),
+            });
+        }
+        self.save();
+        true
+    }
+
+    pub fn remove_game_rule(&mut self, exe_name: &str) {
+        let key = exe_name.trim().to_lowercase();
+        self.game_profile_rules.retain(|r| r.exe_name != key);
+        self.save();
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -223,6 +448,38 @@ pub struct AudioAppInfo {
 pub struct MicDeviceInfo {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CameraDeviceInfo {
+    pub sym_link: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CameraPropRange {
+    pub supported: bool,
+    pub min: i32,
+    pub max: i32,
+    pub step: i32,
+    pub default: i32,
+    pub current: i32,
+    pub auto: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CameraStatus {
+    pub active: bool,
+    pub viewers: usize,
+    pub obs_viewers: usize,
+    pub actual_width: u16,
+    pub actual_height: u16,
+    pub actual_fps: f32,
+    pub native_mjpeg: bool,
+    pub last_error: String,
+    pub brightness_range: CameraPropRange,
+    pub exposure_range: CameraPropRange,
+    pub focus_range: CameraPropRange,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -243,7 +500,7 @@ pub struct DiscoveredPeer {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
-    pub state: String, // "idle" | "checking" | "up_to_date" | "available" | "downloading" | "installing" | "error"
+    pub state: String,
     pub current_version: String,
     pub latest_version: String,
     pub release_url: String,
@@ -269,10 +526,14 @@ impl Default for UpdateInfo {
 pub struct SharedState {
     pub config: Mutex<StudioConfig>,
     pub apps: Mutex<Vec<AudioAppInfo>>,
+    pub running_exes: Mutex<Vec<String>>,
     pub mics: Mutex<Vec<MicDeviceInfo>>,
+    pub cameras: Mutex<Vec<CameraDeviceInfo>>,
+    pub camera_status: Mutex<CameraStatus>,
     pub streaming: AtomicBool,
     pub mic_test_enabled: AtomicBool,
     pub config_dirty: AtomicBool,
+    pub camera_dirty: AtomicBool,
     pub mic_gate_open: AtomicBool,
     pub game_packets_sent: AtomicU64,
     pub chat_packets_sent: AtomicU64,
@@ -287,10 +548,12 @@ pub struct SharedState {
     pub rtt_ms_bits: AtomicU32,
     pub capture_mode_text: Mutex<String>,
     pub obs_peer_text: Mutex<String>,
+    pub auto_profile_game: Mutex<String>,
     pub last_error: Mutex<String>,
     pub companion: Mutex<CompanionStatus>,
     pub update_info: Mutex<UpdateInfo>,
     pub icon_cache: Mutex<HashMap<String, Vec<u8>>>,
+    pub cue_queue: Arc<(Mutex<VecDeque<CueKind>>, Condvar)>,
 }
 
 impl SharedState {
@@ -298,10 +561,14 @@ impl SharedState {
         Arc::new(Self {
             config: Mutex::new(cfg),
             apps: Mutex::new(Vec::new()),
+            running_exes: Mutex::new(Vec::new()),
             mics: Mutex::new(Vec::new()),
+            cameras: Mutex::new(Vec::new()),
+            camera_status: Mutex::new(CameraStatus::default()),
             streaming: AtomicBool::new(false),
             mic_test_enabled: AtomicBool::new(false),
             config_dirty: AtomicBool::new(false),
+            camera_dirty: AtomicBool::new(false),
             mic_gate_open: AtomicBool::new(false),
             game_packets_sent: AtomicU64::new(0),
             chat_packets_sent: AtomicU64::new(0),
@@ -315,11 +582,54 @@ impl SharedState {
             rtt_ms_bits: AtomicU32::new(0),
             capture_mode_text: Mutex::new("Idle".to_string()),
             obs_peer_text: Mutex::new(String::new()),
+            auto_profile_game: Mutex::new(String::new()),
             last_error: Mutex::new(String::new()),
             companion: Mutex::new(CompanionStatus::default()),
             update_info: Mutex::new(UpdateInfo::default()),
             icon_cache: Mutex::new(HashMap::new()),
+            cue_queue: Arc::new((Mutex::new(VecDeque::with_capacity(8)), Condvar::new())),
         })
+    }
+
+    pub fn trigger_cue(&self, kind: CueKind) {
+        let should_play = {
+            let c = self.config.lock().unwrap();
+            if !c.cues.enabled || c.cues.volume_pct <= 0.5 {
+                false
+            } else {
+                match kind {
+                    CueKind::MicMuted
+                    | CueKind::MicUnmuted
+                    | CueKind::CamMuted
+                    | CueKind::CamUnmuted => c.cues.mute_beeps,
+                    CueKind::PttDown | CueKind::PttUp => c.cues.ptt_clicks,
+                }
+            }
+        };
+        if !should_play {
+            return;
+        }
+        let (lock, cv) = &*self.cue_queue;
+        if let Ok(mut q) = lock.lock() {
+            if q.len() < 4 {
+                q.push_back(kind);
+                cv.notify_one();
+            }
+        }
+    }
+
+    /// Resolve the effective Streaming PC IP ("auto" or empty -> discovered OBS LAN peer).
+    pub fn effective_target_ip(&self) -> String {
+        let manual = self.config.lock().unwrap().target_ip.trim().to_string();
+        if !manual.is_empty() && !manual.eq_ignore_ascii_case("auto") {
+            return manual;
+        }
+        if let Ok(comp) = self.companion.lock() {
+            if let Some(peer) = comp.discovered_obs.first() {
+                return peer.ip.clone();
+            }
+        }
+        String::new()
     }
 
     #[inline]

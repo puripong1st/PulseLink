@@ -1,26 +1,43 @@
-//! Native OBS Studio 30–33+ Audio Source Plugin for PulseLink (v1.0.0).
-//! - Receives 48 kHz 5 ms PCM + XOR-2 FEC across 3 independent buses (Game / Chat / Mic)
-//! - LAN Auto-Discovery (UDP 48209): discovers Gaming PC automatically + announces OBS Laptop
-//! - Sends 1 Hz outbound PLKH heartbeat to punch through Windows Public Wi-Fi Firewall
+//! Native OBS Studio 30–33+ Audio & Camera Receiver Plugin for PulseLink (v2.0.0).
+//!
+//! 1. `PulseLink Audio Receiver` (`pulselink_audio_receiver`):
+//!    - Receives 48 kHz 5 ms PCM + XOR-2 FEC across 3 independent buses (Game / Chat / Mic)
+//!    - LAN Auto-Discovery (UDP 48209) + 1 Hz outbound PLKH Public Wi-Fi Firewall punch-through
+//!
+//! 2. `PulseLink Camera Receiver` (`pulselink_camera_receiver`):
+//!    - Connects over TCP to Gaming PC `:48280/stream/cam` (zero extra firewall ports!)
+//!    - Receives PLKC-framed zero-CPU MJPEG from Gaming PC webcam, decodes with SIMD Rust `zune-jpeg`
+//!    - Supports Mirror flip, Lip-Sync offset, Privacy Mute clear, and Auto-Disconnect when hidden in OBS
+//!      so the Gaming PC webcam hardware LED turns OFF automatically!
 
 use pulselink_proto::{
-    decode_discovery_beacon, decode_pong, encode_discovery_beacon, encode_hello, JitterFecReceiver,
-    PacketHeader, BUS_CHAT, BUS_GAME, BUS_MIC, DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT,
-    DEFAULT_GAME_PORT, DEFAULT_MIC_PORT, DEFAULT_WEB_PORT, FLAG_PCM, HEADER_SIZE, SAMPLE_RATE,
+    decode_discovery_beacon, decode_pong, encode_discovery_beacon, encode_hello, CamFrameHeader,
+    JitterFecReceiver, PacketHeader, BUS_CHAT, BUS_GAME, BUS_MIC, CAM_HEADER_SIZE,
+    DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
+    DEFAULT_WEB_PORT, FLAG_PCM, HEADER_SIZE, SAMPLE_RATE,
 };
 use std::ffi::{c_char, c_void, CStr};
+use std::io::{Cursor, Read, Write};
 use std::mem::size_of;
-use std::net::UdpSocket;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
 
 const OBS_SOURCE_TYPE_INPUT: u32 = 0;
+const OBS_SOURCE_VIDEO: u32 = 1 << 0;
 const OBS_SOURCE_AUDIO: u32 = 1 << 1;
+const OBS_SOURCE_ASYNC: u32 = 1 << 2;
+const OBS_SOURCE_ASYNC_VIDEO: u32 = OBS_SOURCE_ASYNC | OBS_SOURCE_VIDEO;
+
 const OBS_ICON_TYPE_AUDIO_OUTPUT: u32 = 5;
+const OBS_ICON_TYPE_CAMERA: u32 = 9;
 
 const OBS_COMBO_TYPE_LIST: i32 = 2;
 const OBS_COMBO_FORMAT_INT: i32 = 1;
@@ -29,6 +46,7 @@ const OBS_TEXT_DEFAULT: i32 = 0;
 const AUDIO_FORMAT_16BIT: u32 = 2;
 const SPEAKERS_MONO: u32 = 1;
 const SPEAKERS_STEREO: u32 = 2;
+const VIDEO_FORMAT_RGBA: u32 = 6;
 const LOG_INFO: i32 = 300;
 
 #[repr(C)]
@@ -39,6 +57,26 @@ struct ObsSourceAudio {
     format: u32,
     samples_per_sec: u32,
     timestamp: u64,
+}
+
+#[repr(C)]
+struct ObsSourceFrame {
+    data: [*const u8; 8],
+    linesize: [u32; 8],
+    width: u32,
+    height: u32,
+    timestamp: u64,
+    format: u32,
+    color_matrix: [f32; 16],
+    full_range: bool,
+    max_luminance: u16,
+    color_range_min: [f32; 3],
+    color_range_max: [f32; 3],
+    flip: bool,
+    flags: u8,
+    trc: u8,
+    refs: i32,
+    prev_frame: bool,
 }
 
 #[repr(C)]
@@ -91,6 +129,7 @@ struct ObsSourceInfo {
 struct ObsApi {
     obs_register_source_s: unsafe extern "C" fn(*const ObsSourceInfo, usize),
     obs_source_output_audio: unsafe extern "C" fn(*mut c_void, *const ObsSourceAudio),
+    obs_source_output_video: unsafe extern "C" fn(*mut c_void, *const ObsSourceFrame),
     obs_properties_create: unsafe extern "C" fn() -> *mut c_void,
     obs_properties_add_int:
         unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, i32, i32, i32) -> *mut c_void,
@@ -112,6 +151,7 @@ unsafe impl Sync for ObsApi {}
 
 static OBS_API: OnceLock<ObsApi> = OnceLock::new();
 static DISCOVERED_SENDER_IP: OnceLock<Mutex<String>> = OnceLock::new();
+static DISCOVERED_WEB_PORT: AtomicU16 = AtomicU16::new(DEFAULT_WEB_PORT);
 static DISCOVERY_STOP: AtomicBool = AtomicBool::new(false);
 static mut OBS_MODULE_PTR: *mut c_void = ptr::null_mut();
 
@@ -127,6 +167,7 @@ unsafe fn init_obs_api() -> bool {
     }
     let Some(obs_register_source_s) = resolve_sym(hmod, b"obs_register_source_s\0") else { return false };
     let Some(obs_source_output_audio) = resolve_sym(hmod, b"obs_source_output_audio\0") else { return false };
+    let Some(obs_source_output_video) = resolve_sym(hmod, b"obs_source_output_video\0") else { return false };
     let Some(obs_properties_create) = resolve_sym(hmod, b"obs_properties_create\0") else { return false };
     let Some(obs_properties_add_int) = resolve_sym(hmod, b"obs_properties_add_int\0") else { return false };
     let Some(obs_properties_add_text) = resolve_sym(hmod, b"obs_properties_add_text\0") else { return false };
@@ -142,6 +183,7 @@ unsafe fn init_obs_api() -> bool {
     let _ = OBS_API.set(ObsApi {
         obs_register_source_s,
         obs_source_output_audio,
+        obs_source_output_video,
         obs_properties_create,
         obs_properties_add_int,
         obs_properties_add_text,
@@ -193,12 +235,44 @@ fn start_discovery_thread() {
                                 *ip = src.ip().to_string();
                             }
                         }
+                        if b.web_port >= 1024 {
+                            DISCOVERED_WEB_PORT.store(b.web_port, Ordering::Relaxed);
+                        }
                     }
                 }
             }
         }
     });
 }
+
+struct ObsSourcePtr(*mut c_void);
+unsafe impl Send for ObsSourcePtr {}
+
+fn resolve_target_ip(manual: &str) -> String {
+    let trimmed = manual.trim();
+    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+        return trimmed.to_string();
+    }
+    if let Some(slot) = DISCOVERED_SENDER_IP.get() {
+        if let Ok(ip) = slot.lock() {
+            if !ip.is_empty() {
+                return ip.clone();
+            }
+        }
+    }
+    String::new()
+}
+
+unsafe fn read_c_string(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    CStr::from_ptr(ptr).to_string_lossy().into_owned()
+}
+
+// ============================================================================
+// SOURCE 1: PulseLink Audio Receiver (3-Bus Game / Chat / Mic)
+// ============================================================================
 
 struct SourceShared {
     stop: AtomicBool,
@@ -225,28 +299,10 @@ struct ReceiverSource {
     worker: Option<JoinHandle<()>>,
 }
 
-struct ObsSourcePtr(*mut c_void);
-unsafe impl Send for ObsSourcePtr {}
-
 fn bind_udp(port: u16) -> Option<UdpSocket> {
     let s = UdpSocket::bind(("0.0.0.0", port)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_millis(10)));
     Some(s)
-}
-
-fn resolve_target_ip(manual: &str) -> String {
-    let trimmed = manual.trim();
-    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
-        return trimmed.to_string();
-    }
-    if let Some(slot) = DISCOVERED_SENDER_IP.get() {
-        if let Ok(ip) = slot.lock() {
-            if !ip.is_empty() {
-                return ip.clone();
-            }
-        }
-    }
-    String::new()
 }
 
 fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
@@ -282,7 +338,6 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
             continue;
         };
 
-        // 1 Hz outbound PLKH heartbeat -> punches Windows Public Wi-Fi Firewall automatically
         if last_hello.elapsed() >= Duration::from_secs(1) {
             last_hello = Instant::now();
             let manual_ip = shared.sender_ip.lock().unwrap().clone();
@@ -297,7 +352,6 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
 
         match s.recv(&mut buf) {
             Ok(n) if n >= HEADER_SIZE => {
-                // Handle RTT pong silently
                 if decode_pong(&buf[..n]).is_some() {
                     continue;
                 }
@@ -312,7 +366,7 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
                     unsafe {
                         (api.blog)(
                             LOG_INFO,
-                            b"[PulseLink] Port %u active (Bus %u, %u Hz, %u ch)\0".as_ptr()
+                            b"[PulseLink] Audio Port %u active (Bus %u, %u Hz, %u ch)\0".as_ptr()
                                 as *const c_char,
                             current_port as u32,
                             hdr.bus_id as u32,
@@ -368,13 +422,6 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
             _ => {}
         }
     }
-}
-
-unsafe fn read_c_string(ptr: *const c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    CStr::from_ptr(ptr).to_string_lossy().into_owned()
 }
 
 unsafe extern "C" fn source_get_name(_type_data: *mut c_void) -> *const c_char {
@@ -527,6 +574,361 @@ unsafe extern "C" fn source_destroy(data: *mut c_void) {
     }
 }
 
+// ============================================================================
+// SOURCE 2: PulseLink Camera Receiver (Zero-CPU MJPEG Gaming PC Webcam Bridge)
+// ============================================================================
+
+struct CamShared {
+    stop: AtomicBool,
+    visible: AtomicBool,
+    reconnect_needed: AtomicBool,
+    sender_ip: Mutex<String>,
+    web_port: AtomicU16,
+}
+
+struct CameraReceiverSource {
+    shared: Arc<CamShared>,
+    worker: Option<JoinHandle<()>>,
+}
+
+fn read_exact_or_stop(stream: &mut TcpStream, buf: &mut [u8], shared: &CamShared) -> bool {
+    let mut off = 0usize;
+    while off < buf.len() {
+        if shared.stop.load(Ordering::Relaxed)
+            || !shared.visible.load(Ordering::Relaxed)
+            || shared.reconnect_needed.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        match stream.read(&mut buf[off..]) {
+            Ok(0) => return false,
+            Ok(n) => off += n,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn skip_http_headers(stream: &mut TcpStream, shared: &CamShared) -> bool {
+    let mut win = [0u8; 4];
+    let mut byte = [0u8; 1];
+    let mut total = 0usize;
+    while total < 4096 {
+        if !read_exact_or_stop(stream, &mut byte, shared) {
+            return false;
+        }
+        win.rotate_left(1);
+        win[3] = byte[0];
+        total += 1;
+        if win == *b"\r\n\r\n" {
+            return true;
+        }
+    }
+    false
+}
+
+fn mirror_rgba_in_place(rgba: &mut [u8], w: usize, h: usize) {
+    let row_bytes = w * 4;
+    if rgba.len() < row_bytes * h {
+        return;
+    }
+    for row in rgba.chunks_exact_mut(row_bytes) {
+        let mut l = 0usize;
+        let mut r = w.saturating_sub(1);
+        while l < r {
+            let li = l * 4;
+            let ri = r * 4;
+            for c in 0..4 {
+                row.swap(li + c, ri + c);
+            }
+            l += 1;
+            r -= 1;
+        }
+    }
+}
+
+fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) {
+    let Some(api) = OBS_API.get() else { return };
+    let mut hdr_buf = [0u8; CAM_HEADER_SIZE];
+    let mut jpeg_buf = Vec::<u8>::with_capacity(262_144);
+
+    while !shared.stop.load(Ordering::Relaxed) {
+        shared.reconnect_needed.store(false, Ordering::Relaxed);
+
+        if !shared.visible.load(Ordering::Relaxed) {
+            unsafe {
+                (api.obs_source_output_video)(source_ptr.0, ptr::null());
+            }
+            thread::sleep(Duration::from_millis(80));
+            continue;
+        }
+
+        let manual_ip = shared.sender_ip.lock().unwrap().clone();
+        let target_ip = resolve_target_ip(&manual_ip);
+        if target_ip.is_empty() {
+            thread::sleep(Duration::from_millis(400));
+            continue;
+        }
+
+        let cfg_port = shared.web_port.load(Ordering::Relaxed);
+        let port = if cfg_port == DEFAULT_WEB_PORT {
+            DISCOVERED_WEB_PORT.load(Ordering::Relaxed)
+        } else {
+            cfg_port
+        };
+
+        let addr_str = format!("{target_ip}:{port}");
+        let Ok(mut addrs) = addr_str.to_socket_addrs() else {
+            thread::sleep(Duration::from_millis(700));
+            continue;
+        };
+        let Some(sock_addr): Option<SocketAddr> = addrs.next() else {
+            thread::sleep(Duration::from_millis(700));
+            continue;
+        };
+
+        let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(1200))
+        else {
+            thread::sleep(Duration::from_millis(800));
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+
+        let req = format!(
+            "GET /stream/cam HTTP/1.1\r\nHost: {target_ip}:{port}\r\nConnection: close\r\n\r\n"
+        );
+        if stream.write_all(req.as_bytes()).is_err() || !skip_http_headers(&mut stream, &shared) {
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+
+        unsafe {
+            (api.blog)(
+                LOG_INFO,
+                b"[PulseLink] Camera Receiver connected to Gaming PC port %u\0".as_ptr()
+                    as *const c_char,
+                port as u32,
+            );
+        }
+
+        while !shared.stop.load(Ordering::Relaxed)
+            && shared.visible.load(Ordering::Relaxed)
+            && !shared.reconnect_needed.load(Ordering::Relaxed)
+        {
+            if !read_exact_or_stop(&mut stream, &mut hdr_buf, &shared) {
+                break;
+            }
+            let Some(hdr) = CamFrameHeader::decode(&hdr_buf) else {
+                break;
+            };
+            let len = hdr.payload_len as usize;
+            if len > 8 * 1024 * 1024 {
+                break;
+            }
+            if hdr.is_privacy_muted() || len == 0 {
+                if hdr.is_privacy_muted() {
+                    unsafe {
+                        (api.obs_source_output_video)(source_ptr.0, ptr::null());
+                    }
+                }
+                continue;
+            }
+
+            jpeg_buf.resize(len, 0);
+            if !read_exact_or_stop(&mut stream, &mut jpeg_buf, &shared) {
+                break;
+            }
+
+            let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+            let mut dec = JpegDecoder::new_with_options(Cursor::new(&jpeg_buf[..]), opts);
+            let Ok(mut rgba) = dec.decode() else {
+                continue;
+            };
+            let Some((w, h)) = dec.dimensions() else {
+                continue;
+            };
+            if w == 0 || h == 0 || rgba.len() < (w * h * 4) {
+                continue;
+            }
+
+            if hdr.is_mirrored() {
+                mirror_rgba_in_place(&mut rgba, w, h);
+            }
+
+            let now_ns = unsafe { (api.os_gettime_ns)() };
+            let offset_ns = (hdr.sync_offset_ms as i64) * 1_000_000;
+            let ts_ns = if offset_ns >= 0 {
+                now_ns.saturating_add(offset_ns as u64)
+            } else {
+                now_ns.saturating_sub((-offset_ns) as u64)
+            };
+
+            let mut data_ptrs = [ptr::null(); 8];
+            data_ptrs[0] = rgba.as_ptr();
+            let mut linesizes = [0u32; 8];
+            linesizes[0] = (w * 4) as u32;
+
+            let frame = ObsSourceFrame {
+                data: data_ptrs,
+                linesize: linesizes,
+                width: w as u32,
+                height: h as u32,
+                timestamp: ts_ns,
+                format: VIDEO_FORMAT_RGBA,
+                color_matrix: [0.0; 16],
+                full_range: true,
+                max_luminance: 0,
+                color_range_min: [0.0; 3],
+                color_range_max: [1.0; 3],
+                flip: false,
+                flags: 0,
+                trc: 0,
+                refs: 0,
+                prev_frame: false,
+            };
+
+            unsafe {
+                (api.obs_source_output_video)(source_ptr.0, &frame);
+            }
+        }
+
+        // Drop TCP stream immediately -> Gaming PC drops CamViewerGuard -> webcam LED turns OFF!
+        drop(stream);
+        unsafe {
+            (api.obs_source_output_video)(source_ptr.0, ptr::null());
+        }
+        if !shared.stop.load(Ordering::Relaxed) && shared.visible.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
+unsafe extern "C" fn cam_get_name(_type_data: *mut c_void) -> *const c_char {
+    b"PulseLink Camera Receiver\0".as_ptr() as *const c_char
+}
+
+unsafe extern "C" fn cam_get_defaults(settings: *mut c_void) {
+    if let Some(api) = OBS_API.get() {
+        (api.obs_data_set_default_string)(
+            settings,
+            b"sender_ip\0".as_ptr() as *const c_char,
+            b"auto\0".as_ptr() as *const c_char,
+        );
+        (api.obs_data_set_default_int)(
+            settings,
+            b"web_port\0".as_ptr() as *const c_char,
+            DEFAULT_WEB_PORT as i64,
+        );
+    }
+}
+
+unsafe extern "C" fn cam_get_properties(_data: *mut c_void) -> *mut c_void {
+    let Some(api) = OBS_API.get() else {
+        return ptr::null_mut();
+    };
+    let props = (api.obs_properties_create)();
+    (api.obs_properties_add_text)(
+        props,
+        b"sender_ip\0".as_ptr() as *const c_char,
+        b"Gaming PC IP ('auto' = Auto-Discover LAN)\0".as_ptr() as *const c_char,
+        OBS_TEXT_DEFAULT,
+    );
+    (api.obs_properties_add_int)(
+        props,
+        b"web_port\0".as_ptr() as *const c_char,
+        b"PulseLink Studio Port (Default 48280)\0".as_ptr() as *const c_char,
+        1024,
+        65535,
+        1,
+    );
+    props
+}
+
+unsafe extern "C" fn cam_create(settings: *mut c_void, source: *mut c_void) -> *mut c_void {
+    let Some(api) = OBS_API.get() else {
+        return ptr::null_mut();
+    };
+    let sender_ip = read_c_string((api.obs_data_get_string)(
+        settings,
+        b"sender_ip\0".as_ptr() as *const c_char,
+    ));
+    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
+        .clamp(1024, 65535) as u16;
+
+    let shared = Arc::new(CamShared {
+        stop: AtomicBool::new(false),
+        visible: AtomicBool::new(true),
+        reconnect_needed: AtomicBool::new(false),
+        sender_ip: Mutex::new(sender_ip),
+        web_port: AtomicU16::new(web_port),
+    });
+
+    let sh_clone = shared.clone();
+    let src_ptr = ObsSourcePtr(source);
+    let worker = thread::spawn(move || run_camera_receiver_thread(src_ptr, sh_clone));
+
+    Box::into_raw(Box::new(CameraReceiverSource {
+        shared,
+        worker: Some(worker),
+    })) as *mut c_void
+}
+
+unsafe extern "C" fn cam_update(data: *mut c_void, settings: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    let Some(api) = OBS_API.get() else { return };
+    let src = &*(data as *const CameraReceiverSource);
+    let sender_ip = read_c_string((api.obs_data_get_string)(
+        settings,
+        b"sender_ip\0".as_ptr() as *const c_char,
+    ));
+    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
+        .clamp(1024, 65535) as u16;
+
+    if let Ok(mut ip) = src.shared.sender_ip.lock() {
+        *ip = sender_ip;
+    }
+    src.shared.web_port.store(web_port, Ordering::Relaxed);
+    src.shared.reconnect_needed.store(true, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn cam_show(data: *mut c_void) {
+    if !data.is_null() {
+        let src = &*(data as *const CameraReceiverSource);
+        src.shared.visible.store(true, Ordering::Relaxed);
+    }
+}
+
+unsafe extern "C" fn cam_hide(data: *mut c_void) {
+    if !data.is_null() {
+        let src = &*(data as *const CameraReceiverSource);
+        src.shared.visible.store(false, Ordering::Relaxed);
+    }
+}
+
+unsafe extern "C" fn cam_destroy(data: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    let mut boxed = Box::from_raw(data as *mut CameraReceiverSource);
+    boxed.shared.stop.store(true, Ordering::Relaxed);
+    if let Some(h) = boxed.worker.take() {
+        let _ = h.join();
+    }
+}
+
+// ============================================================================
+// OBS MODULE ENTRYPOINTS
+// ============================================================================
+
 #[no_mangle]
 pub unsafe extern "C" fn obs_module_set_pointer(module: *mut c_void) {
     OBS_MODULE_PTR = module;
@@ -539,12 +941,12 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    b"PulseLink OBS Plugin v1.0.0\0".as_ptr() as *const c_char
+    b"PulseLink OBS Plugin v2.0.0\0".as_ptr() as *const c_char
 }
 
 #[no_mangle]
 pub extern "C" fn obs_module_description() -> *const c_char {
-    b"Zero-lag Rust Dual-PC 3-Bus Audio Receiver (Game / Chat / Mic) with LAN Auto-Discovery\0"
+    b"Zero-lag Rust Dual-PC 3-Bus Audio & Gaming PC Camera Receiver with LAN Auto-Discovery\0"
         .as_ptr() as *const c_char
 }
 
@@ -559,7 +961,7 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
 
     start_discovery_thread();
 
-    let info = ObsSourceInfo {
+    let audio_info = ObsSourceInfo {
         id: b"pulselink_audio_receiver\0".as_ptr() as *const c_char,
         type_: OBS_SOURCE_TYPE_INPUT,
         output_flags: OBS_SOURCE_AUDIO,
@@ -600,11 +1002,54 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
         icon_type: OBS_ICON_TYPE_AUDIO_OUTPUT,
         _pad_icon: 0,
     };
+    (api.obs_register_source_s)(&audio_info, size_of::<ObsSourceInfo>());
 
-    (api.obs_register_source_s)(&info, size_of::<ObsSourceInfo>());
+    let cam_info = ObsSourceInfo {
+        id: b"pulselink_camera_receiver\0".as_ptr() as *const c_char,
+        type_: OBS_SOURCE_TYPE_INPUT,
+        output_flags: OBS_SOURCE_ASYNC_VIDEO,
+        get_name: Some(cam_get_name),
+        create: Some(cam_create),
+        destroy: Some(cam_destroy),
+        get_width: None,
+        get_height: None,
+        get_defaults: Some(cam_get_defaults),
+        get_properties: Some(cam_get_properties),
+        update: Some(cam_update),
+        activate: None,
+        deactivate: None,
+        show: Some(cam_show),
+        hide: Some(cam_hide),
+        video_tick: None,
+        video_render: None,
+        filter_video: None,
+        filter_audio: None,
+        enum_active_sources: None,
+        save: None,
+        load: None,
+        mouse_click: None,
+        mouse_move: None,
+        mouse_wheel: None,
+        focus: None,
+        key_click: None,
+        filter_remove: None,
+        type_data: ptr::null_mut(),
+        free_type_data: None,
+        audio_render: None,
+        enum_all_sources: None,
+        transition_start: None,
+        transition_stop: None,
+        get_defaults2: None,
+        get_properties2: None,
+        audio_mix: None,
+        icon_type: OBS_ICON_TYPE_CAMERA,
+        _pad_icon: 0,
+    };
+    (api.obs_register_source_s)(&cam_info, size_of::<ObsSourceInfo>());
+
     (api.blog)(
         LOG_INFO,
-        b"[PulseLink] v1.0.0 Native Rust OBS Audio Receiver loaded (Game/Chat/Mic + Auto-Discovery)\0"
+        b"[PulseLink] v2.0.0 Native Rust OBS Audio + Camera Receiver loaded (Auto-Discovery)\0"
             .as_ptr() as *const c_char,
     );
     true
@@ -613,4 +1058,27 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
 #[no_mangle]
 pub extern "C" fn obs_module_unload() {
     DISCOVERY_STOP.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mirror_rgba_and_obs_abi() {
+        // 2x2 RGBA image: [R, G] on row 0, [B, W] on row 1
+        let mut px: Vec<u8> = vec![
+            255, 0, 0, 255,   0, 255, 0, 255,
+            0, 0, 255, 255,   255, 255, 255, 255,
+        ];
+        mirror_rgba_in_place(&mut px, 2, 2);
+        assert_eq!(&px[0..8], &[0, 255, 0, 255, 255, 0, 0, 255]);
+        assert_eq!(&px[8..16], &[255, 255, 255, 255, 0, 0, 255, 255]);
+
+        // Verify exact OBS_SOURCE_ASYNC_VIDEO bitmask & icon constants
+        assert_eq!(OBS_SOURCE_ASYNC_VIDEO, 5);
+        assert_eq!(OBS_ICON_TYPE_CAMERA, 9);
+        assert_eq!(VIDEO_FORMAT_RGBA, 6);
+        assert!(size_of::<ObsSourceFrame>() >= 200);
+    }
 }

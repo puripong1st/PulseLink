@@ -1,20 +1,24 @@
 //! Embedded HTTP/1.1 Server (:48280) serving:
-//! - Pro Broadcast Studio UI (same frontend for Desktop Window & OBS Custom Browser Dock)
-//! - Offline bundled Sarabun WOFF2 fonts (/fonts/*)
-//! - Bilingual TH / EN i18n JSON (/i18n/th.json, /i18n/en.json)
+//! - Pro Broadcast Studio UI (4-Tab Simple/Advanced UI for Desktop Window & OBS Custom Browser Dock)
+//! - Offline bundled Sarabun WOFF2 fonts (/fonts/*) & Bilingual TH/EN i18n JSON
 //! - Authentic extracted Windows .exe icons (/api/icon?exe=...)
-//! - Full REST control API with proper Content-Length multi-packet body handling
+//! - Native OBS Binary Camera Stream (/stream/cam — PLKC framed MJPEG, zero extra firewall ports!)
+//! - Live UI Camera Preview (/api/cam/preview — multipart MJPEG, auto-stops when leaving Camera tab!)
+//! - Full REST control API (Audio, Mic RNNoise/Presets, Custom Profiles, Game Rules, Cues, Camera)
 
+use crate::camera::{self, CamViewerGuard};
 use crate::companion;
-use crate::config::{AppRoute, SharedState, APP_VERSION};
+use crate::config::{AppRoute, AudioCueConfig, CameraConfig, SharedState, APP_VERSION};
 use crate::updater;
-use pulselink_dsp::{AutoDuckConfig, MicDspConfig};
+use pulselink_dsp::{AutoDuckConfig, CueKind, MicDspConfig};
+use pulselink_proto::{CamFrameHeader, CAM_FLAG_MIRROR, CAM_FLAG_PRIVACY_MUTED};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 const UI_HTML: &[u8] = include_bytes!("../../../ui/index.html");
 const I18N_TH: &[u8] = include_bytes!("../../../ui/i18n/th.json");
@@ -42,6 +46,8 @@ struct StateResponse {
     mic_gate_open: bool,
     capture_mode: String,
     obs_peer: String,
+    effective_target_ip: String,
+    auto_profile_game: String,
     last_error: String,
     game_packets: u64,
     chat_packets: u64,
@@ -56,7 +62,10 @@ struct StateResponse {
     update_info: crate::config::UpdateInfo,
     config: crate::config::StudioConfig,
     apps: Vec<crate::config::AudioAppInfo>,
+    running_exes: Vec<String>,
     mics: Vec<crate::config::MicDeviceInfo>,
+    cameras: Vec<crate::config::CameraDeviceInfo>,
+    camera_status: crate::config::CameraStatus,
 }
 
 #[derive(Deserialize)]
@@ -87,9 +96,37 @@ struct ProfileReq {
 }
 
 #[derive(Deserialize)]
+struct CreateProfileReq {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RenameProfileReq {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GameRuleAddReq {
+    exe_name: String,
+    profile_id: String,
+}
+
+#[derive(Deserialize)]
+struct GameRuleRemoveReq {
+    exe_name: String,
+}
+
+#[derive(Deserialize)]
+struct VoicePresetReq {
+    preset: String,
+}
+
+#[derive(Deserialize)]
 struct ConfigPatch {
     lang: Option<String>,
     volume_unit: Option<String>,
+    advanced_mode: Option<bool>,
     target_ip: Option<String>,
     game_port: Option<u16>,
     chat_port: Option<u16>,
@@ -107,6 +144,9 @@ struct ConfigPatch {
     mic_mute_hotkey_label: Option<String>,
     mic_dsp: Option<MicDspConfig>,
     ducking: Option<AutoDuckConfig>,
+    default_profile_id: Option<String>,
+    cues: Option<AudioCueConfig>,
+    camera: Option<CameraConfig>,
 }
 
 pub fn start_server(state: Arc<SharedState>) {
@@ -123,7 +163,7 @@ pub fn start_server(state: Arc<SharedState>) {
 }
 
 fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut data = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let mut header_end = None;
@@ -191,6 +231,135 @@ fn url_decode_simple(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselink-cam\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+
+    // RAII guard increments OBS viewer count; dropping it on disconnect turns webcam LED OFF!
+    let _guard = CamViewerGuard::acquire(true);
+    let hub = camera::hub();
+    let mut last_seq = 0u64;
+    let mut last_keepalive = Instant::now();
+
+    loop {
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(500)) {
+            last_seq = frame.seq;
+            let mut flags = 0u8;
+            if frame.privacy_muted {
+                flags |= CAM_FLAG_PRIVACY_MUTED;
+            }
+            if frame.mirror {
+                flags |= CAM_FLAG_MIRROR;
+            }
+            let payload_len = if frame.privacy_muted {
+                0
+            } else {
+                frame.jpeg.len() as u32
+            };
+            let pkt_hdr = CamFrameHeader {
+                flags,
+                width: frame.width,
+                height: frame.height,
+                fps: frame.fps,
+                sync_offset_ms: frame.lip_sync_ms,
+                payload_len,
+            };
+            if stream.write_all(&pkt_hdr.encode()).is_err() {
+                break;
+            }
+            if payload_len > 0 && stream.write_all(&frame.jpeg).is_err() {
+                break;
+            }
+            last_keepalive = Instant::now();
+        } else if last_keepalive.elapsed() >= Duration::from_secs(1) {
+            // Periodic privacy/keepalive heartbeat detects closed OBS TCP socket promptly
+            let cfg = state.config.lock().unwrap().camera.clone();
+            let mut flags = 0u8;
+            if cfg.privacy_muted || !cfg.enabled {
+                flags |= CAM_FLAG_PRIVACY_MUTED;
+            }
+            if cfg.mirror {
+                flags |= CAM_FLAG_MIRROR;
+            }
+            let hb = CamFrameHeader {
+                flags,
+                width: cfg.width.min(3840) as u16,
+                height: cfg.height.min(2160) as u16,
+                fps: cfg.fps.min(120) as u16,
+                sync_offset_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
+                payload_len: 0,
+            };
+            if stream.write_all(&hb.encode()).is_err() {
+                break;
+            }
+            last_keepalive = Instant::now();
+        }
+    }
+}
+
+fn is_tcp_peer_closed(stream: &TcpStream) -> bool {
+    let mut b = [0u8; 1];
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
+    match stream.peek(&mut b) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+fn serve_mjpeg_preview(mut stream: TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=pulselinkframe\r\nCache-Control: no-store, no-cache\r\nConnection: close\r\n\r\n";
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+
+    let _guard = CamViewerGuard::acquire(false);
+    let hub = camera::hub();
+    let mut last_seq = 0u64;
+    let mut last_sent = Instant::now() - Duration::from_millis(100);
+
+    loop {
+        if is_tcp_peer_closed(&stream) {
+            break;
+        }
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(400)) {
+            last_seq = frame.seq;
+            if frame.privacy_muted || frame.jpeg.is_empty() {
+                continue;
+            }
+            // Gently cap browser preview at ~20 fps so UI stays silky with negligible CPU
+            if last_sent.elapsed() < Duration::from_millis(48) {
+                continue;
+            }
+            last_sent = Instant::now();
+            let part = format!(
+                "--pulselinkframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+                frame.jpeg.len()
+            );
+            if stream.write_all(part.as_bytes()).is_err()
+                || stream.write_all(&frame.jpeg).is_err()
+                || stream.write_all(b"\r\n").is_err()
+            {
+                break;
+            }
+        }
+    }
+}
+
 fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
     let Some((method, raw_path, body)) = read_http_request(&mut stream) else {
         return;
@@ -198,11 +367,19 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
     let (path, query) = raw_path.split_once('?').unwrap_or((&raw_path, ""));
 
     match (method.as_str(), path) {
+        ("GET", "/stream/cam") => {
+            serve_obs_cam_stream(stream, state);
+            return;
+        }
+        ("GET", "/api/cam/preview") => {
+            serve_mjpeg_preview(stream);
+            return;
+        }
         ("GET", "/") | ("GET", "/index.html") => {
             send(&mut stream, "200 OK", "text/html; charset=utf-8", UI_HTML, false);
         }
-        ("GET", "/i18n/th.json") => send(&mut stream, "200 OK", "application/json", I18N_TH, true),
-        ("GET", "/i18n/en.json") => send(&mut stream, "200 OK", "application/json", I18N_EN, true),
+        ("GET", "/i18n/th.json") => send(&mut stream, "200 OK", "application/json", I18N_TH, false),
+        ("GET", "/i18n/en.json") => send(&mut stream, "200 OK", "application/json", I18N_EN, false),
         ("GET", "/fonts/sarabun.css") => send(&mut stream, "200 OK", "text/css", FONT_CSS, true),
         ("GET", p) if p.starts_with("/fonts/") => {
             let bytes: Option<&[u8]> = match p {
@@ -241,6 +418,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
         }
         ("GET", "/api/state") => {
+            let eff_ip = state.effective_target_ip();
             let resp = StateResponse {
                 version: APP_VERSION.to_string(),
                 streaming: state.streaming.load(Ordering::Relaxed),
@@ -248,6 +426,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 mic_gate_open: state.mic_gate_open.load(Ordering::Relaxed),
                 capture_mode: state.capture_mode_text.lock().unwrap().clone(),
                 obs_peer: state.obs_peer_text.lock().unwrap().clone(),
+                effective_target_ip: eff_ip,
+                auto_profile_game: state.auto_profile_game.lock().unwrap().clone(),
                 last_error: state.last_error.lock().unwrap().clone(),
                 game_packets: state.game_packets_sent.load(Ordering::Relaxed),
                 chat_packets: state.chat_packets_sent.load(Ordering::Relaxed),
@@ -262,7 +442,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 update_info: state.update_info.lock().unwrap().clone(),
                 config: state.config.lock().unwrap().clone(),
                 apps: state.apps.lock().unwrap().clone(),
+                running_exes: state.running_exes.lock().unwrap().clone(),
                 mics: state.mics.lock().unwrap().clone(),
+                cameras: state.cameras.lock().unwrap().clone(),
+                camera_status: state.camera_status.lock().unwrap().clone(),
             };
             let json = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
             send(&mut stream, "200 OK", "application/json", &json, false);
@@ -280,30 +463,77 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
         }
-        ("POST", "/api/config") => {
-            if let Ok(p) = serde_json::from_str::<ConfigPatch>(&body) {
+        ("POST", "/api/voice_preset") => {
+            if let Ok(r) = serde_json::from_str::<VoicePresetReq>(&body) {
                 let mut cfg = state.config.lock().unwrap();
-                if let Some(v) = p.lang { cfg.lang = v; }
-                if let Some(v) = p.volume_unit { cfg.volume_unit = v; }
-                if let Some(v) = p.target_ip { cfg.target_ip = v; }
-                if let Some(v) = p.game_port { cfg.game_port = v; }
-                if let Some(v) = p.chat_port { cfg.chat_port = v; }
-                if let Some(v) = p.mic_port { cfg.mic_port = v; }
-                if let Some(v) = p.fec_enabled { cfg.fec_enabled = v; }
-                if let Some(v) = p.auto_start { cfg.auto_start = v; }
-                if let Some(v) = p.game_muted { cfg.game_muted = v; }
-                if let Some(v) = p.chat_muted { cfg.chat_muted = v; }
-                if let Some(v) = p.mic_muted { cfg.mic_muted = v; }
-                if let Some(v) = p.game_volume_pct { cfg.game_volume_pct = v.clamp(0.0, 200.0); }
-                if let Some(v) = p.chat_volume_pct { cfg.chat_volume_pct = v.clamp(0.0, 200.0); }
-                if let Some(v) = p.mic_volume_pct { cfg.mic_volume_pct = v.clamp(0.0, 200.0); }
-                if let Some(v) = p.mic_device_id { cfg.mic_device_id = v; }
-                if let Some(v) = p.mic_mute_hotkey_vk { cfg.mic_mute_hotkey_vk = v; }
-                if let Some(v) = p.mic_mute_hotkey_label { cfg.mic_mute_hotkey_label = v; }
-                if let Some(v) = p.mic_dsp { cfg.mic_dsp = v; }
-                if let Some(v) = p.ducking { cfg.ducking = v; }
+                cfg.mic_dsp.apply_voice_preset(&r.preset);
                 cfg.save_into_active_profile();
                 state.config_dirty.store(true, Ordering::Relaxed);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/cue_test") => {
+            state.trigger_cue(CueKind::MicUnmuted);
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/camera/open_settings") => {
+            camera::open_windows_camera_settings();
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/config") => {
+            if let Ok(p) = serde_json::from_str::<ConfigPatch>(&body) {
+                let mut cue_to_play: Option<CueKind> = None;
+                let mut wake_cam = false;
+                {
+                    let mut cfg = state.config.lock().unwrap();
+                    if let Some(v) = p.lang { cfg.lang = v; }
+                    if let Some(v) = p.volume_unit { cfg.volume_unit = v; }
+                    if let Some(v) = p.advanced_mode { cfg.advanced_mode = v; }
+                    if let Some(v) = p.target_ip { cfg.target_ip = v; }
+                    if let Some(v) = p.game_port { cfg.game_port = v; }
+                    if let Some(v) = p.chat_port { cfg.chat_port = v; }
+                    if let Some(v) = p.mic_port { cfg.mic_port = v; }
+                    if let Some(v) = p.fec_enabled { cfg.fec_enabled = v; }
+                    if let Some(v) = p.auto_start { cfg.auto_start = v; }
+                    if let Some(v) = p.game_muted { cfg.game_muted = v; }
+                    if let Some(v) = p.chat_muted { cfg.chat_muted = v; }
+                    if let Some(v) = p.mic_muted {
+                        if v != cfg.mic_muted {
+                            cue_to_play = Some(if v { CueKind::MicMuted } else { CueKind::MicUnmuted });
+                        }
+                        cfg.mic_muted = v;
+                    }
+                    if let Some(v) = p.game_volume_pct { cfg.game_volume_pct = v.clamp(0.0, 200.0); }
+                    if let Some(v) = p.chat_volume_pct { cfg.chat_volume_pct = v.clamp(0.0, 200.0); }
+                    if let Some(v) = p.mic_volume_pct { cfg.mic_volume_pct = v.clamp(0.0, 200.0); }
+                    if let Some(v) = p.mic_device_id { cfg.mic_device_id = v; }
+                    if let Some(v) = p.mic_mute_hotkey_vk { cfg.mic_mute_hotkey_vk = v; }
+                    if let Some(v) = p.mic_mute_hotkey_label { cfg.mic_mute_hotkey_label = v; }
+                    if let Some(v) = p.mic_dsp { cfg.mic_dsp = v; }
+                    if let Some(v) = p.ducking { cfg.ducking = v; }
+                    if let Some(v) = p.default_profile_id { cfg.default_profile_id = v; }
+                    if let Some(v) = p.cues { cfg.cues = v; }
+                    if let Some(v) = p.camera {
+                        if v.privacy_muted != cfg.camera.privacy_muted {
+                            cue_to_play = Some(if v.privacy_muted {
+                                CueKind::CamMuted
+                            } else {
+                                CueKind::CamUnmuted
+                            });
+                        }
+                        cfg.camera = v;
+                        wake_cam = true;
+                    }
+                    cfg.save_into_active_profile();
+                }
+                state.config_dirty.store(true, Ordering::Relaxed);
+                if wake_cam {
+                    state.camera_dirty.store(true, Ordering::Relaxed);
+                    camera::notify_camera_config_changed();
+                }
+                if let Some(kind) = cue_to_play {
+                    state.trigger_cue(kind);
+                }
             }
             send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
         }
@@ -340,6 +570,43 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let mut cfg = state.config.lock().unwrap();
                 cfg.apply_profile(&r.id);
                 state.config_dirty.store(true, Ordering::Relaxed);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/profile/create") => {
+            if let Ok(r) = serde_json::from_str::<CreateProfileReq>(&body) {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.create_profile(&r.name);
+                state.config_dirty.store(true, Ordering::Relaxed);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/profile/rename") => {
+            if let Ok(r) = serde_json::from_str::<RenameProfileReq>(&body) {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.rename_profile(&r.id, &r.name);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/profile/delete") => {
+            if let Ok(r) = serde_json::from_str::<ProfileReq>(&body) {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.delete_profile(&r.id);
+                state.config_dirty.store(true, Ordering::Relaxed);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/game_rule/add") => {
+            if let Ok(r) = serde_json::from_str::<GameRuleAddReq>(&body) {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.upsert_game_rule(&r.exe_name, &r.profile_id);
+            }
+            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
+        }
+        ("POST", "/api/game_rule/remove") => {
+            if let Ok(r) = serde_json::from_str::<GameRuleRemoveReq>(&body) {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.remove_game_rule(&r.exe_name);
             }
             send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false);
         }

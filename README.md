@@ -24,9 +24,9 @@
 
 ## ⚡ What is PulseLink? / PulseLink คืออะไร?
 
-**English:** **PulseLink** is an ultra-low-latency Dual-PC broadcast audio suite and Moonlight OBS companion built in **100% pure Rust**. Route individual Windows apps into **3 independent OBS buses** (`Game`, `Chat`, `Private/Blocked`), process your Gaming PC microphone with **0-ms Rust DSP** (Push-to-Talk, Input Threshold, 80 Hz HPF, 3-Band EQ, Compressor, Limiter, Mic Test), and sleep cleanly to the System Tray (**0.0% GPU, ~14 MB RAM, < 0.4% CPU**) while gaming — with **zero virtual audio cables**.
+**English:** **PulseLink v2.0** is an ultra-low-latency Dual-PC broadcast **audio + webcam** suite and Moonlight OBS companion built in **100% pure Rust**. Route individual Windows apps into **3 independent OBS buses** (`Game`, `Chat`, `Private/Blocked`), process your Gaming PC mic with **1-click Voice Presets + pure-Rust AI Noise Suppression (RNNoise)**, bridge your **Gaming PC Webcam** directly into OBS with **0% GPU / near-0% CPU MJPEG passthrough** (auto-LED-off when hidden in OBS), and sleep cleanly to the System Tray (**0.0% GPU, ~14 MB RAM, < 0.4% CPU**) while gaming — with **zero virtual audio cables**.
 
-**ภาษาไทย:** **PulseLink** คือชุดระบบส่ง-รับเสียงสำหรับสตรีม **Dual-PC** และคู่หู **Moonlight OBS** ที่เขียนด้วยภาษา **Rust แท้ 100%** แยกเสียงรายโปรแกรมเข้า OBS ได้สูงสุด **3 แทร็กอิสระ** (`Game`, `Chat`, `Private/ปิดไม่ให้เข้าสตรีม`) พร้อมระบบ **Mic DSP ไร้ดีเลย์** (ปุ่มพูด Push-to-Talk เริ่มต้น `N` + เมาส์ข้าง `Mouse4/5`, ไมค์ปกติแบบรับทั้งหมดหรือกำหนด Input Threshold, ทดลองฟังเสียงไมค์, 80 Hz HPF, 3-Band EQ, Compressor, Limiter และ Auto-Ducking เปิด/ปิดอิสระ) พับลง System Tray ตอนเล่นเกมกิน **GPU 0.0% / RAM ~14 MB / CPU < 0.4%** โดย**ไม่ต้องลง Virtual Audio Cable**
+**ภาษาไทย:** **PulseLink v2.0** คือชุดระบบส่ง-รับ**เสียง + กล้องเว็บแคม**สำหรับสตรีม **Dual-PC** และคู่หู **Moonlight OBS** ที่เขียนด้วยภาษา **Rust แท้ 100%** แยกเสียงรายโปรแกรมเข้า OBS ได้สูงสุด **3 แทร็กอิสระ** (`Game`, `Chat`, `Private/ปิดไม่ให้เข้าสตรีม`), ปรับเสียงไมค์ง่ายด้วย **พรีเซต 1 คลิก + AI ตัดเสียงรบกวน (RNNoise)**, เชื่อม **กล้องเว็บแคมจากเครื่องเล่นเกมเข้า OBS** แบบ MJPEG แทบไม่กิน CPU (ไฟกล้องดับเองเมื่อปิดใน OBS), มีเสียงติ๊ดเตือนในหูฟังที่ไม่หลุดเข้าสตรีม และหน้าจอ **4 แท็บเรียบง่าย** พร้อมสวิตช์โหมดขั้นสูง พับลง System Tray ตอนเล่นเกมกิน **GPU 0.0% / RAM ~14 MB / CPU < 0.4%** โดย**ไม่ต้องลง Virtual Audio Cable**
 
 ---
 
@@ -34,13 +34,12 @@
 
 | Feature / ฟีเจอร์ | Details / รายละเอียด |
 |---|---|
+| **Clean 4-Tab Studio UI + Advanced Toggle** | Focused **`Mixer & Apps` \| `Mic` \| `Camera` \| `Setup`** tabs + auto-hiding 3-step checklist + **Advanced Mode** switch tucking EQ/Compressor/Ports away for effortless daily use. |
+| **Gaming PC Webcam → OBS Bridge** | Native **`PulseLink Camera Receiver`** OBS source (zero-CPU MJPEG passthrough over `:48280`, LAN auto-discovery, Mirror, Privacy Mute hotkey, hardware **auto-LED-off** when hidden in OBS, Brightness/Exposure/Focus & Lip-Sync offset). |
 | **3-Bus Per-App WASAPI Router** | Route any running app (with its **real `.exe` icon**) to **Game (`48200`)**, **Chat (`48201`)**, or **Private (Blocked from OBS)** — still audible in Gaming PC headphones. |
-| **Precision Logarithmic Faders** | Switch **`%` ↔ `dB`** live, hold **`Shift`** or scroll for **`0.1`** fine stepping, **type exact numbers directly**, double-click to reset (`100%` / `0.0 dB`). |
-| **Pro Mic Modes (Anti-Cheat Safe)** | **Push-to-Talk** (default **`N`**, binds any key or **`Mouse4`/`Mouse5`** via hook-free `GetAsyncKeyState`), **Push-to-Mute**, **Always Open**, and **Voice Activity Input Threshold** with an interactive live `-60..0 dB` bar. |
-| **0-ms Rust Mic DSP + Mic Test** | **80 Hz High-Pass Filter**, **3-Band EQ** (`120 Hz / 1.2 kHz / 6.5 kHz`), **Soft-Knee Compressor** (live GR meter), **Peak Limiter**, and 1-click **Mic Test** local headphone monitor. |
-| **Optional Auto-Ducking** | Toggle **ON / OFF** freely (default **OFF**). Smoothly ducks `Game` (or `Game + Chat`) while speaking. |
-| **Quick Profiles & Sleep-to-Tray** | 1-click presets (`Competitive FPS`, `Just Chatting`, `Chill & Music`). Closing the window frees 100% of WebView GPU/RAM while staying active in the System Tray. |
-| **LAN Auto-Discovery + Firewall Punch** | Finds your OBS PC automatically (`UDP 48209`) and uses outbound `PLKH` heartbeats + **XOR-2 FEC** to punch through Windows Public Wi-Fi Firewalls cleanly. |
+| **1-Click Voice Presets + Pure-Rust RNNoise** | Pick **`Natural` / `Broadcast Warm` / `Crisp Vocal`** + toggle **AI Noise Suppression (RNNoise 48 kHz, ~0.3% CPU)** + anti-cheat-safe PTT (`N` / `Mouse4-5`), Input Threshold, and **Mic Test**. |
+| **Custom Profiles + User Game Binding & Cues** | Create/rename/delete custom profiles, bind specific game `.exe` files yourself (auto-reverts on exit), get **local-only headphone audio cues** (never leaked to OBS), and control everything from the **System Tray right-click menu**. |
+| **LAN Auto-Discovery + Firewall Punch** | Defaults to `auto` IP discovery (`UDP 48209`) and uses outbound `PLKH` heartbeats + **XOR-2 FEC** to punch through Windows Public Wi-Fi Firewalls cleanly. |
 | **Moonlight Companion & OBS Dock** | Live Sunshine/Moonlight host status + PIN Pair shortcut + pin the exact same **Sarabun TH/EN** Studio UI right inside **OBS Custom Browser Dock** (`:48280`). |
 | **SHA-256 Self-Updater** | Checks GitHub Releases automatically, verifies `SHA256SUMS.txt`, and launches the upgrade in one click. |
 
@@ -53,9 +52,9 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 | Asset | Purpose / การใช้งาน |
 |---|---|
 | **`PulseLink-Setup.exe`** | **Recommended Windows Installer** — choose **Gaming PC Mode**, **Streaming PC (OBS) Mode**, or **Both** + automatic Firewall setup (`Private + Public`) |
-| **`PulseLink-v1.0.0-Windows-x64.zip`** | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
-| **`PulseLinkStudio.exe`** | Standalone Gaming PC app (embedded Sarabun offline fonts, TH/EN UI, app icon) |
-| **`pulselink-obs.dll`** | Native OBS Studio 30 / 31 / 32 / 33+ audio receiver plugin |
+| **`PulseLink-v2.0.0-Windows-x64.zip`** | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
+| **`PulseLinkStudio.exe`** | Standalone Gaming PC app (embedded Sarabun offline fonts, 4-tab TH/EN UI, RNNoise, Webcam Bridge) |
+| **`pulselink-obs.dll`** | Native OBS Studio 30 / 31 / 32 / 33+ audio & camera receiver plugin |
 | **`SHA256SUMS.txt`** | Cryptographic checksums verified automatically by the built-in self-updater |
 
 > **System Requirements / ความต้องการระบบ:**
@@ -67,19 +66,21 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 ## 🔌 Architecture
 
 ```text
-[Gaming PC — PulseLinkStudio.exe (Rust • Sleep-to-Tray: 0% GPU, ~14 MB RAM)]
-  ├── Per-App WASAPI Router (Game Bus :48200 / Chat Bus :48201 / Private Blocked)
-  ├── 0-ms Rust Mic DSP + PTT (N / Mouse4-5) + VAD Threshold + Mic Test (:48202)
-  ├── LAN Auto-Discovery Beacon (:48209) & Moonlight/Sunshine Companion
-  └── Embedded Sarabun TH/EN Pro Studio UI (:48280 -> Desktop App & OBS Dock)
+[Gaming PC — PulseLinkStudio.exe (Rust v2.0 • Sleep-to-Tray: 0% GPU, ~14 MB RAM)]
+  ├── Per-App WASAPI Router (Game :48200 / Chat :48201 / Private • Self-PID Excluded)
+  ├── Pro Mic DSP + Pure-Rust RNNoise + 1-Click Presets + PTT/VAD + Local Cues (:48202)
+  ├── Zero-CPU Media Foundation MJPEG Webcam Bridge + Auto-LED-Off (:48280/stream/cam)
+  ├── LAN Auto-Discovery Beacon (:48209), User Game Auto-Profiles & Moonlight Companion
+  └── Embedded 4-Tab Sarabun TH/EN Studio UI (:48280 -> Desktop App & OBS Dock)
                                          │
-                  48 kHz 5 ms Raw PCM + XOR-2 FEC + PLKH Handshake
+          48 kHz 5 ms PCM + XOR-2 FEC (UDP)  &  PLKC MJPEG Stream (TCP :48280)
                                          ▼
-[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin)]
+[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin v2.0)]
   ├── Moonlight Source (Video Only — D3D11VA Zero-Copy HEVC)
   ├── PulseLink Audio Receiver — Game Bus  (UDP 48200)
   ├── PulseLink Audio Receiver — Chat Bus  (UDP 48201)
-  └── PulseLink Audio Receiver — Mic Bus   (UDP 48202)
+  ├── PulseLink Audio Receiver — Mic Bus   (UDP 48202)
+  └── PulseLink Camera Receiver — Gaming PC Webcam (TCP :48280, Auto-Discover IP)
 ```
 
 ---
