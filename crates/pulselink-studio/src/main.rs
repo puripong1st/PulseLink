@@ -210,17 +210,20 @@ unsafe extern "system" fn tray_wnd_proc(
                         let mut c = st.config.lock().unwrap();
                         c.game_muted = !c.game_muted;
                         c.save();
+                        st.bump_config_version();
                     }
                     ID_MUTE_CHAT => {
                         let mut c = st.config.lock().unwrap();
                         c.chat_muted = !c.chat_muted;
                         c.save();
+                        st.bump_config_version();
                     }
                     ID_MUTE_MIC => {
                         let muted = {
                             let mut c = st.config.lock().unwrap();
                             c.mic_muted = !c.mic_muted;
                             c.save();
+                            st.bump_config_version();
                             c.mic_muted
                         };
                         st.trigger_cue(if muted {
@@ -234,9 +237,11 @@ unsafe extern "system" fn tray_wnd_proc(
                             let mut c = st.config.lock().unwrap();
                             c.camera.privacy_muted = !c.camera.privacy_muted;
                             c.save();
+                            st.bump_config_version();
                             c.camera.privacy_muted
                         };
                         st.camera_dirty.store(true, Ordering::Relaxed);
+                        camera::notify_camera_config_changed();
                         st.trigger_cue(if muted {
                             CueKind::CamMuted
                         } else {
@@ -248,6 +253,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         let mut c = st.config.lock().unwrap();
                         if let Some(pid) = c.profiles.get(idx).map(|p| p.id.clone()) {
                             c.apply_profile(&pid);
+                            st.sync_hot_atomics_from_cfg(&c);
                             st.config_dirty.store(true, Ordering::Relaxed);
                         }
                     }

@@ -1871,7 +1871,9 @@ function renderState(s){
   }
 }
 
+let pollTimer = null;
 async function poll(){
+  if(document.hidden) return;
   try {
     const r = await fetch('/api/state', {cache:'no-store'});
     if(!r.ok) return;
@@ -1881,10 +1883,25 @@ async function poll(){
     renderState(s);
   } catch(e){}
 }
+function schedulePoll(){
+  clearTimeout(pollTimer);
+  if(document.hidden) return;
+  const interval = (curTab === 'mixer' || curTab === 'mic') ? 160 : 600;
+  pollTimer = setTimeout(async () => {
+    await poll();
+    schedulePoll();
+  }, interval);
+}
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden){
+    poll().then(schedulePoll);
+  } else {
+    clearTimeout(pollTimer);
+  }
+});
 
 switchTab(curTab);
-poll();
-setInterval(poll, 160);
+poll().then(schedulePoll);
 </script>
 </body>
 </html>

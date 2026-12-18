@@ -427,6 +427,35 @@ impl MicDspProcessor {
         let comp_att = (-1.0 / (0.006 * self.sr)).exp();
         let comp_rel = (-1.0 / (0.075 * self.sr)).exp();
 
+        // Zero-FLOP fast-path when muted, PTM held, or PTT idle with gate fully closed!
+        let frame_len = samples.len() as u32;
+        if (muted || ptm_down) && self.gate_gain < 1e-4 {
+            self.gate_hold_samples = 0;
+            self.ptt_hold_samples = 0;
+            self.gate_gain = 0.0;
+            samples.fill(0.0);
+            return MicTelemetry {
+                input_db: -60.0,
+                output_peak: 0.0,
+                gate_open: false,
+                comp_gr_db: 0.0,
+            };
+        }
+        if cfg.input_mode == MicInputMode::PushToTalk
+            && !ptt_down
+            && self.ptt_hold_samples == 0
+            && self.gate_gain < 1e-4
+        {
+            self.gate_gain = 0.0;
+            samples.fill(0.0);
+            return MicTelemetry {
+                input_db: -60.0,
+                output_peak: 0.0,
+                gate_open: false,
+                comp_gr_db: 0.0,
+            };
+        }
+
         // Apply pre-gain + HPF first, then optional RNNoise AI suppression before measuring VAD peak
         for s in samples.iter_mut() {
             let mut x = *s * pre_gain;
@@ -459,7 +488,6 @@ impl MicDspProcessor {
         let input_db = linear_to_db(pre_peak);
 
         // Determine gate target based on selected MicInputMode
-        let frame_len = samples.len() as u32;
         let should_open = if muted || ptm_down {
             self.gate_hold_samples = 0;
             self.ptt_hold_samples = 0;
@@ -507,6 +535,10 @@ impl MicDspProcessor {
             let target_g = if should_open { 1.0 } else { 0.0 };
             let coeff = if target_g > self.gate_gain { gate_att } else { gate_rel };
             self.gate_gain = coeff * self.gate_gain + (1.0 - coeff) * target_g;
+            if self.gate_gain < 1e-5 {
+                *s = 0.0;
+                continue;
+            }
             x *= self.gate_gain;
 
             // 3-Band EQ

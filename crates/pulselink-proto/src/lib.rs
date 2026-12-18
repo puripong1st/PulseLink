@@ -367,6 +367,13 @@ impl JitterFecReceiver {
     }
 
     pub fn pop_frame(&mut self, latest_rx_seq: u32) -> Option<(u8, Vec<u8>)> {
+        let mut out = Vec::new();
+        let ch = self.pop_frame_into(latest_rx_seq, &mut out)?;
+        Some((ch, out))
+    }
+
+    /// Zero-allocation hot-path frame pop reusing caller's buffer.
+    pub fn pop_frame_into(&mut self, latest_rx_seq: u32, out: &mut Vec<u8>) -> Option<u8> {
         let play = self.next_play_seq?;
         let ahead = latest_rx_seq.wrapping_sub(play) as i32;
         if ahead < self.target_delay_frames as i32 {
@@ -377,7 +384,9 @@ impl JitterFecReceiver {
 
         if self.slots[idx].valid && self.slots[idx].seq == play {
             self.slots[idx].valid = false;
-            Some((self.slots[idx].channels, self.slots[idx].data.clone()))
+            out.clear();
+            out.extend_from_slice(&self.slots[idx].data);
+            Some(self.slots[idx].channels)
         } else {
             self.packets_lost += 1;
             None

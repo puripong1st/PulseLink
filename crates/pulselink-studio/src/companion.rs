@@ -1,4 +1,5 @@
 //! Moonlight / Sunshine Companion Monitor + LAN Auto-Discovery Beacon (UDP 48209).
+//! Zero child-process spawns: inspects running executables from in-memory ToolHelp snapshot.
 
 use crate::config::{DiscoveredPeer, SharedState};
 use pulselink_proto::{
@@ -29,25 +30,24 @@ pub fn detect_hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Gaming-PC".to_string())
 }
 
-fn check_sunshine_status() -> (String, String) {
-    // Check running sunshine / apollo / moonlight-sender process via tasklist (hidden window)
-    if let Ok(out) = Command::new("tasklist")
-        .args(["/NH", "/FO", "CSV"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    {
-        let txt = String::from_utf8_lossy(&out.stdout).to_lowercase();
-        if txt.contains("sunshine.exe") {
-            return ("running".to_string(), "Sunshine / Moonlight Sender Active".to_string());
+fn check_sunshine_status_in_memory(running_exes: &[String]) -> (String, String) {
+    for exe in running_exes {
+        if exe.eq_ignore_ascii_case("sunshine.exe") {
+            return (
+                "running".to_string(),
+                "Sunshine / Moonlight Sender Active".to_string(),
+            );
         }
-        if txt.contains("apollo.exe") {
+        if exe.eq_ignore_ascii_case("apollo.exe") {
             return ("running".to_string(), "Apollo Host Active".to_string());
         }
-        if txt.contains("moonlight-obs-sender.exe") {
-            return ("running".to_string(), "Moonlight OBS Sender Active".to_string());
+        if exe.eq_ignore_ascii_case("moonlight-obs-sender.exe") {
+            return (
+                "running".to_string(),
+                "Moonlight OBS Sender Active".to_string(),
+            );
         }
     }
-    // Check if installed in common paths
     let paths = [
         r"C:\Program Files\Sunshine\sunshine.exe",
         r"C:\Program Files\Apollo\apollo.exe",
@@ -77,20 +77,30 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
     let lan_ip = detect_lan_ip();
     let hostname = detect_hostname();
 
-    // Thread 1: Sunshine status monitor every 5s
+    // Thread 1: Zero-spawn Sunshine status monitor (sleeps longer when UI is closed)
     {
         let st = state.clone();
         let ip_c = lan_ip.clone();
         let host_c = hostname.clone();
-        thread::spawn(move || loop {
-            let (s_state, s_label) = check_sunshine_status();
-            if let Ok(mut comp) = st.companion.lock() {
-                comp.sunshine_state = s_state;
-                comp.sunshine_label = s_label;
-                comp.lan_ip = ip_c.clone();
-                comp.hostname = host_c.clone();
+        thread::spawn(move || {
+            let mut initialized = false;
+            loop {
+                if !initialized || st.is_ui_active() {
+                    initialized = true;
+                    let exes = st.running_exes.lock().unwrap().clone();
+                    let (s_state, s_label) = check_sunshine_status_in_memory(&exes);
+                    if let Ok(mut comp) = st.companion.lock() {
+                        comp.sunshine_state = s_state;
+                        comp.sunshine_label = s_label;
+                        comp.lan_ip = ip_c.clone();
+                        comp.hostname = host_c.clone();
+                    }
+                    thread::sleep(Duration::from_secs(5));
+                } else {
+                    // Sleep-to-Tray: zero work while gaming
+                    thread::sleep(Duration::from_secs(3));
+                }
             }
-            thread::sleep(Duration::from_secs(5));
         });
     }
 
@@ -103,10 +113,11 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
                 .or_else(|_| UdpSocket::bind("0.0.0.0:0"));
             let Ok(sock) = sock else { return };
             let _ = sock.set_broadcast(true);
-            let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(800)));
 
             let mut peers: HashMap<String, (String, Instant)> = HashMap::new();
             let mut last_tx = Instant::now() - Duration::from_secs(5);
+            let mut last_primary_ip = String::new();
             let mut rx = [0u8; 256];
 
             loop {
@@ -128,7 +139,6 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
                     }
                 }
 
-                // Prune peers older than 15s and sync into CompanionStatus
                 peers.retain(|_, (_, ts)| ts.elapsed() < Duration::from_secs(15));
                 let list: Vec<DiscoveredPeer> = peers
                     .iter()
@@ -139,8 +149,13 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
                     })
                     .collect();
 
+                let primary_ip = list.first().map(|p| p.ip.clone()).unwrap_or_default();
                 if let Ok(mut comp) = st.companion.lock() {
                     comp.discovered_obs = list;
+                }
+                if primary_ip != last_primary_ip {
+                    last_primary_ip = primary_ip;
+                    st.bump_config_version();
                 }
             }
         });

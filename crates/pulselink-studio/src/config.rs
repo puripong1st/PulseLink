@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_REPO: &str = "puripong1st/PulseLink";
@@ -527,6 +528,12 @@ pub struct SharedState {
     pub mic_test_enabled: AtomicBool,
     pub config_dirty: AtomicBool,
     pub camera_dirty: AtomicBool,
+    pub config_version: AtomicU64,
+    pub started_at: Instant,
+    pub last_ui_poll_ms: AtomicU64,
+    pub mic_mute_vk_atomic: AtomicU32,
+    pub cam_privacy_vk_atomic: AtomicU32,
+    pub has_game_rules_atomic: AtomicBool,
     pub mic_gate_open: AtomicBool,
     pub game_packets_sent: AtomicU64,
     pub chat_packets_sent: AtomicU64,
@@ -551,6 +558,9 @@ pub struct SharedState {
 
 impl SharedState {
     pub fn new(cfg: StudioConfig) -> Arc<Self> {
+        let mic_vk = cfg.mic_mute_hotkey_vk;
+        let cam_vk = cfg.camera.privacy_hotkey_vk;
+        let has_rules = !cfg.game_profile_rules.is_empty();
         Arc::new(Self {
             config: Mutex::new(cfg),
             apps: Mutex::new(Vec::new()),
@@ -562,6 +572,12 @@ impl SharedState {
             mic_test_enabled: AtomicBool::new(false),
             config_dirty: AtomicBool::new(false),
             camera_dirty: AtomicBool::new(false),
+            config_version: AtomicU64::new(1),
+            started_at: Instant::now(),
+            last_ui_poll_ms: AtomicU64::new(0),
+            mic_mute_vk_atomic: AtomicU32::new(mic_vk),
+            cam_privacy_vk_atomic: AtomicU32::new(cam_vk),
+            has_game_rules_atomic: AtomicBool::new(has_rules),
             mic_gate_open: AtomicBool::new(false),
             game_packets_sent: AtomicU64::new(0),
             chat_packets_sent: AtomicU64::new(0),
@@ -623,6 +639,34 @@ impl SharedState {
             }
         }
         String::new()
+    }
+
+    pub fn sync_hot_atomics_from_cfg(&self, cfg: &StudioConfig) {
+        self.mic_mute_vk_atomic
+            .store(cfg.mic_mute_hotkey_vk, Ordering::Relaxed);
+        self.cam_privacy_vk_atomic
+            .store(cfg.camera.privacy_hotkey_vk, Ordering::Relaxed);
+        self.has_game_rules_atomic
+            .store(!cfg.game_profile_rules.is_empty(), Ordering::Relaxed);
+        self.config_version.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn bump_config_version(&self) {
+        self.config_version.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn mark_ui_active(&self) {
+        let ms = self.started_at.elapsed().as_millis() as u64;
+        self.last_ui_poll_ms.store(ms.max(1), Ordering::Relaxed);
+    }
+
+    pub fn is_ui_active(&self) -> bool {
+        let last = self.last_ui_poll_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            return false;
+        }
+        let now = self.started_at.elapsed().as_millis() as u64;
+        now.saturating_sub(last) < 6_000
     }
 
     #[inline]

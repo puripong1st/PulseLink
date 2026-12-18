@@ -591,17 +591,23 @@ fn encode_fallback_jpeg(
 }
 
 pub fn start_camera_engine(state: Arc<SharedState>) {
-    // 1. Periodic camera device scanner (every 3.5s)
+    // 1. UI-activity-gated camera device scanner (0% PnP/MF wakeups during Sleep-to-Tray!)
     {
         let st = state.clone();
         thread::spawn(move || {
             let _guard = ComMfGuard::enter();
+            let mut initial = true;
             loop {
-                let cams = enumerate_cameras();
-                if let Ok(mut g) = st.cameras.lock() {
-                    *g = cams;
+                if initial || st.is_ui_active() {
+                    initial = false;
+                    let cams = enumerate_cameras();
+                    if let Ok(mut g) = st.cameras.lock() {
+                        *g = cams;
+                    }
+                    thread::sleep(Duration::from_secs(5));
+                } else {
+                    thread::sleep(Duration::from_secs(3));
                 }
-                thread::sleep(Duration::from_millis(3500));
             }
         });
     }
