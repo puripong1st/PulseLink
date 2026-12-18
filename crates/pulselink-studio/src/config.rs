@@ -179,18 +179,11 @@ pub struct StudioConfig {
 }
 
 fn default_profiles() -> Vec<QuickProfile> {
-    let mut comp_routes = HashMap::new();
-    comp_routes.insert("discord.exe".to_string(), AppRoute::Private);
-    comp_routes.insert("spotify.exe".to_string(), AppRoute::Private);
-
     let mut comp_mic = MicDspConfig::default();
     comp_mic.input_mode = MicInputMode::PushToTalk;
     comp_mic.ptt_vk = 0x4E; // N
     comp_mic.ptt_key_label = "N".to_string();
     comp_mic.apply_voice_preset("crisp");
-
-    let mut chat_routes = HashMap::new();
-    chat_routes.insert("discord.exe".to_string(), AppRoute::Chat);
 
     let mut chat_mic = MicDspConfig::default();
     chat_mic.input_mode = MicInputMode::VoiceActivity;
@@ -210,7 +203,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             game_volume_pct: 100.0,
             chat_volume_pct: 100.0,
             mic_volume_pct: 100.0,
-            app_routes: comp_routes,
+            app_routes: HashMap::new(),
             app_volumes_pct: HashMap::new(),
             ducking: AutoDuckConfig::default(),
             mic_dsp: comp_mic,
@@ -222,7 +215,7 @@ fn default_profiles() -> Vec<QuickProfile> {
             game_volume_pct: 100.0,
             chat_volume_pct: 100.0,
             mic_volume_pct: 100.0,
-            app_routes: chat_routes,
+            app_routes: HashMap::new(),
             app_volumes_pct: HashMap::new(),
             ducking: AutoDuckConfig::default(),
             mic_dsp: chat_mic,

@@ -1494,7 +1494,7 @@ function renderApps(s){
     const k = a.exe_name.toLowerCase();
     seen.add(k);
     merged.push({
-      exe: a.exe_name, key: k, playing: a.is_playing, hasIcon: a.has_icon,
+      exe: a.exe_name, key: k, running: true, playing: a.is_playing, hasIcon: a.has_icon,
       route: s.config.app_routes[k] || 'game',
       vol: s.config.app_volumes_pct[k] !== undefined ? s.config.app_volumes_pct[k] : 100.0
     });
@@ -1502,12 +1502,12 @@ function renderApps(s){
   for(const [k, route] of Object.entries(s.config.app_routes)){
     if(!seen.has(k)){
       merged.push({
-        exe: k, key: k, playing: false, hasIcon: false, route,
+        exe: k, key: k, running: false, playing: false, hasIcon: false, route,
         vol: s.config.app_volumes_pct[k] !== undefined ? s.config.app_volumes_pct[k] : 100.0
       });
     }
   }
-  const sig = JSON.stringify(merged.map(m => [m.key, m.playing, m.hasIcon, m.route, Math.round(m.vol*10), s.config.volume_unit, curLang]));
+  const sig = JSON.stringify(merged.map(m => [m.key, m.running, m.playing, m.hasIcon, m.route, Math.round(m.vol*10), s.config.volume_unit, curLang]));
   if(sig === lastAppsSig) return;
   lastAppsSig = sig;
 
@@ -1521,14 +1521,22 @@ function renderApps(s){
     const iconHtml = m.hasIcon
       ? `<img class="app-icon" src="/api/icon?exe=${encodeURIComponent(m.key)}" alt=""/>`
       : `<div class="app-icon-fb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/></svg></div>`;
-    const tag = m.playing ? `<span class="live-tag">ACTIVE</span>` : `<span class="idle-tag">IDLE</span>`;
+    const tag = m.playing
+      ? `<span class="live-tag">ACTIVE</span>`
+      : (m.running ? `<span class="idle-tag">IDLE</span>` : `<span class="idle-tag">OFFLINE</span>`);
+    const removeBtn = !m.running
+      ? `<button type="button" class="btn-ghost btn-sm" style="padding:2px 7px;min-height:24px" title="${escHtml(t('btn_delete'))}" aria-label="${escHtml(t('btn_delete'))}" onclick="setAppRoute('${escAttr(m.exe)}','game')">&times;</button>`
+      : '';
     return `<div class="app-row">
       <div class="app-row-top">
         <div class="app-ident">${iconHtml}<span class="app-name" translate="no">${escHtml(m.exe)}</span>${tag}</div>
-        <div class="route-seg" role="group">
-          <button type="button" class="r-game ${m.route==='game'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','game')">${escHtml(t('route_game'))}</button>
-          <button type="button" class="r-chat ${m.route==='chat'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','chat')">${escHtml(t('route_chat'))}</button>
-          <button type="button" class="r-private ${m.route==='private'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','private')">${escHtml(t('route_private'))}</button>
+        <div style="display:flex;align-items:center;gap:6px">
+          <div class="route-seg" role="group">
+            <button type="button" class="r-game ${m.route==='game'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','game')">${escHtml(t('route_game'))}</button>
+            <button type="button" class="r-chat ${m.route==='chat'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','chat')">${escHtml(t('route_chat'))}</button>
+            <button type="button" class="r-private ${m.route==='private'?'on':''}" onclick="setAppRoute('${escAttr(m.exe)}','private')">${escHtml(t('route_private'))}</button>
+          </div>
+          ${removeBtn}
         </div>
       </div>
       ${m.route !== 'private' ? `<div class="app-vol-row">
