@@ -1,0 +1,601 @@
+//! Zero-Allocation Lock-Free Telemetry, Test Tone Trigger & Active Network Diagnostics for PulseLink OBS Plugin.
+
+use pulselink_proto::{
+    decode_discovery_beacon, decode_pong, encode_discovery_beacon, encode_hello,
+    DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
+    DEFAULT_WEB_PORT,
+};
+use serde::Serialize;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+};
+
+pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+static BOOT_INSTANT: OnceLock<Instant> = OnceLock::new();
+static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+pub fn uptime_ms() -> u64 {
+    BOOT_INSTANT
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
+#[inline]
+pub fn next_source_id() -> u64 {
+    NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct DiscoveredSender {
+    pub ip: String,
+    pub hostname: String,
+    pub game_port: u16,
+    pub chat_port: u16,
+    pub mic_port: u16,
+    pub web_port: u16,
+    pub last_seen_ms: u64,
+}
+
+static DISCOVERED_SENDER: OnceLock<Mutex<DiscoveredSender>> = OnceLock::new();
+
+fn sender_slot() -> &'static Mutex<DiscoveredSender> {
+    DISCOVERED_SENDER.get_or_init(|| {
+        Mutex::new(DiscoveredSender {
+            ip: String::new(),
+            hostname: String::new(),
+            game_port: DEFAULT_GAME_PORT,
+            chat_port: DEFAULT_CHAT_PORT,
+            mic_port: DEFAULT_MIC_PORT,
+            web_port: DEFAULT_WEB_PORT,
+            last_seen_ms: 0,
+        })
+    })
+}
+
+pub fn record_discovered_sender(
+    ip: String,
+    hostname: String,
+    game_port: u16,
+    chat_port: u16,
+    mic_port: u16,
+    web_port: u16,
+) {
+    if let Ok(mut s) = sender_slot().lock() {
+        s.ip = ip;
+        s.hostname = hostname;
+        if game_port >= 1024 {
+            s.game_port = game_port;
+        }
+        if chat_port >= 1024 {
+            s.chat_port = chat_port;
+        }
+        if mic_port >= 1024 {
+            s.mic_port = mic_port;
+        }
+        if web_port >= 1024 {
+            s.web_port = web_port;
+        }
+        s.last_seen_ms = uptime_ms();
+    }
+}
+
+pub fn get_discovered_sender() -> DiscoveredSender {
+    sender_slot()
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
+}
+
+/// Lock-free atomic metrics updated by each `PulseLink Audio Receiver` source thread.
+pub struct AudioSourceMetrics {
+    pub id: u64,
+    pub bus_preset: AtomicI64,
+    pub port: AtomicU16,
+    pub jitter_ms: AtomicU32,
+    pub bound_ok: AtomicBool,
+    pub packets_received: AtomicU64,
+    pub packets_recovered: AtomicU64,
+    pub packets_lost: AtomicU64,
+    pub rtt_us: AtomicU32,
+    pub last_pong_ms: AtomicU64,
+    pub last_rx_ms: AtomicU64,
+    pub test_tone_req: AtomicBool,
+}
+
+impl AudioSourceMetrics {
+    pub fn new(bus_preset: i64, port: u16, jitter_ms: u32) -> Arc<Self> {
+        Arc::new(Self {
+            id: next_source_id(),
+            bus_preset: AtomicI64::new(bus_preset),
+            port: AtomicU16::new(port),
+            jitter_ms: AtomicU32::new(jitter_ms),
+            bound_ok: AtomicBool::new(false),
+            packets_received: AtomicU64::new(0),
+            packets_recovered: AtomicU64::new(0),
+            packets_lost: AtomicU64::new(0),
+            rtt_us: AtomicU32::new(0),
+            last_pong_ms: AtomicU64::new(0),
+            last_rx_ms: AtomicU64::new(0),
+            test_tone_req: AtomicBool::new(false),
+        })
+    }
+}
+
+/// Lock-free atomic metrics updated by each `PulseLink Camera Receiver` source thread.
+pub struct CamSourceMetrics {
+    pub id: u64,
+    pub visible: AtomicBool,
+    pub connected: AtomicBool,
+    pub width: AtomicU32,
+    pub height: AtomicU32,
+    pub fps_x10: AtomicU32,
+    pub frames_total: AtomicU64,
+}
+
+impl CamSourceMetrics {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            id: next_source_id(),
+            visible: AtomicBool::new(true),
+            connected: AtomicBool::new(false),
+            width: AtomicU32::new(0),
+            height: AtomicU32::new(0),
+            fps_x10: AtomicU32::new(0),
+            frames_total: AtomicU64::new(0),
+        })
+    }
+}
+
+static AUDIO_REGISTRY: OnceLock<Mutex<Vec<Arc<AudioSourceMetrics>>>> = OnceLock::new();
+static CAM_REGISTRY: OnceLock<Mutex<Vec<Arc<CamSourceMetrics>>>> = OnceLock::new();
+
+pub fn register_audio_source(m: Arc<AudioSourceMetrics>) {
+    let reg = AUDIO_REGISTRY.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut list) = reg.lock() {
+        list.push(m);
+    }
+}
+
+pub fn unregister_audio_source(id: u64) {
+    if let Some(reg) = AUDIO_REGISTRY.get() {
+        if let Ok(mut list) = reg.lock() {
+            list.retain(|x| x.id != id);
+        }
+    }
+}
+
+pub fn register_cam_source(m: Arc<CamSourceMetrics>) {
+    let reg = CAM_REGISTRY.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut list) = reg.lock() {
+        list.push(m);
+    }
+}
+
+pub fn unregister_cam_source(id: u64) {
+    if let Some(reg) = CAM_REGISTRY.get() {
+        if let Ok(mut list) = reg.lock() {
+            list.retain(|x| x.id != id);
+        }
+    }
+}
+
+/// Request all (or one specific) OBS `PulseLink Audio Receiver` sources to emit a gentle 450 ms chime directly into OBS Mixer.
+pub fn trigger_test_tone(target_id: Option<u64>) -> usize {
+    let Some(reg) = AUDIO_REGISTRY.get() else {
+        return 0;
+    };
+    let Ok(list) = reg.lock() else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for s in list.iter() {
+        if target_id.is_none() || target_id == Some(s.id) {
+            s.test_tone_req.store(true, Ordering::Release);
+            count += 1;
+        }
+    }
+    count
+}
+
+#[derive(Serialize)]
+pub struct AudioSourceSnapshot {
+    pub id: u64,
+    pub bus_name: &'static str,
+    pub port: u16,
+    pub jitter_ms: u32,
+    pub bound_ok: bool,
+    pub active: bool,
+    pub rtt_ms: Option<f32>,
+    pub packets_received: u64,
+    pub packets_recovered: u64,
+    pub packets_lost: u64,
+    pub loss_pct: f32,
+}
+
+#[derive(Serialize)]
+pub struct CamSourceSnapshot {
+    pub id: u64,
+    pub visible: bool,
+    pub connected: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f32,
+    pub frames_total: u64,
+}
+
+pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) {
+    let now = uptime_ms();
+    let audio = AUDIO_REGISTRY
+        .get()
+        .and_then(|r| r.lock().ok())
+        .map(|list| {
+            list.iter()
+                .map(|m| {
+                    let rx = m.packets_received.load(Ordering::Relaxed);
+                    let rec = m.packets_recovered.load(Ordering::Relaxed);
+                    let lost = m.packets_lost.load(Ordering::Relaxed);
+                    let denom = rx + lost;
+                    let loss_pct = if denom > 0 {
+                        ((lost as f64 / denom as f64) * 100.0) as f32
+                    } else {
+                        0.0
+                    };
+                    let last_rx = m.last_rx_ms.load(Ordering::Relaxed);
+                    let active = last_rx > 0 && now.saturating_sub(last_rx) < 2500;
+                    let last_pong = m.last_pong_ms.load(Ordering::Relaxed);
+                    let rtt_us = m.rtt_us.load(Ordering::Relaxed);
+                    let rtt_ms = if last_pong > 0 && now.saturating_sub(last_pong) < 5000 && rtt_us > 0 {
+                        Some((rtt_us as f32) / 1000.0)
+                    } else {
+                        None
+                    };
+                    let bus_name = match m.bus_preset.load(Ordering::Relaxed) {
+                        0 => "Game Bus",
+                        1 => "Chat Bus",
+                        2 => "Gaming PC Mic",
+                        _ => "Custom UDP",
+                    };
+                    AudioSourceSnapshot {
+                        id: m.id,
+                        bus_name,
+                        port: m.port.load(Ordering::Relaxed),
+                        jitter_ms: m.jitter_ms.load(Ordering::Relaxed),
+                        bound_ok: m.bound_ok.load(Ordering::Relaxed),
+                        active,
+                        rtt_ms,
+                        packets_received: rx,
+                        packets_recovered: rec,
+                        packets_lost: lost,
+                        loss_pct: (loss_pct * 100.0).round() / 100.0,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let cam = CAM_REGISTRY
+        .get()
+        .and_then(|r| r.lock().ok())
+        .map(|list| {
+            list.iter()
+                .map(|m| CamSourceSnapshot {
+                    id: m.id,
+                    visible: m.visible.load(Ordering::Relaxed),
+                    connected: m.connected.load(Ordering::Relaxed),
+                    width: m.width.load(Ordering::Relaxed),
+                    height: m.height.load(Ordering::Relaxed),
+                    fps: (m.fps_x10.load(Ordering::Relaxed) as f32) / 10.0,
+                    frames_total: m.frames_total.load(Ordering::Relaxed),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    (audio, cam)
+}
+
+/// Resolve the exact on-disk path of this loaded `pulselink-obs.dll` using Win32 address lookup.
+pub fn current_dll_path() -> Option<PathBuf> {
+    unsafe {
+        let mut hmod: isize = 0;
+        let ok = GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            current_dll_path as *const u16,
+            &mut hmod,
+        );
+        if ok == 0 || hmod == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let len = GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        if len == 0 || len >= buf.len() {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    }
+}
+
+/// Resolve the host `obs64.exe` executable path.
+pub fn host_exe_path() -> Option<PathBuf> {
+    unsafe {
+        let mut buf = [0u16; 1024];
+        let len = GetModuleFileNameW(0, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        if len == 0 || len >= buf.len() {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    }
+}
+
+#[derive(Serialize)]
+pub struct BusProbeResult {
+    pub name: &'static str,
+    pub port: u16,
+    pub reachable: bool,
+    pub rtt_ms: Option<f32>,
+    pub source_present: bool,
+    pub bound_ok: bool,
+}
+
+#[derive(Serialize)]
+pub struct DiagnosticsReport {
+    pub diagnosis_code: &'static str,
+    pub sender_ip: String,
+    pub sender_hostname: String,
+    pub discovery_ok: bool,
+    pub tcp_studio_ok: bool,
+    pub tcp_port: u16,
+    pub tcp_rtt_ms: Option<f32>,
+    pub studio_version: String,
+    pub studio_link_type: String,
+    pub studio_frame_ms: u32,
+    pub studio_streaming: bool,
+    pub buses: Vec<BusProbeResult>,
+    pub dll_path: String,
+    pub audio_source_count: usize,
+    pub cam_source_count: usize,
+}
+
+/// Active burst LAN discovery if no sender was seen in the last 6 seconds.
+fn ensure_sender_discovery() -> DiscoveredSender {
+    let mut cur = get_discovered_sender();
+    let now = uptime_ms();
+    if !cur.ip.is_empty() && cur.last_seen_ms > 0 && now.saturating_sub(cur.last_seen_ms) < 6000 {
+        return cur;
+    }
+
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        let _ = sock.set_broadcast(true);
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(80)));
+        let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OBS-PC".to_string());
+        let beacon = encode_discovery_beacon(
+            "obs",
+            &host,
+            DEFAULT_GAME_PORT,
+            DEFAULT_CHAT_PORT,
+            DEFAULT_MIC_PORT,
+            DEFAULT_WEB_PORT,
+        );
+        let _ = sock.send_to(&beacon, ("255.255.255.255", DEFAULT_DISCOVERY_PORT));
+        let _ = sock.send_to(&beacon, ("127.0.0.1", DEFAULT_DISCOVERY_PORT));
+        let deadline = Instant::now() + Duration::from_millis(320);
+        let mut rx = [0u8; 256];
+        while Instant::now() < deadline {
+            if let Ok((n, src)) = sock.recv_from(&mut rx) {
+                if let Some(b) = decode_discovery_beacon(&rx[..n]) {
+                    if b.role == "sender" {
+                        record_discovered_sender(
+                            src.ip().to_string(),
+                            b.hostname,
+                            b.game_port,
+                            b.chat_port,
+                            b.mic_port,
+                            b.web_port,
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    cur = get_discovered_sender();
+    cur
+}
+
+pub(crate) fn probe_udp_port_rtt(ip: &str, port: u16) -> Option<f32> {
+    if ip.is_empty() {
+        return None;
+    }
+    let addr: SocketAddr = format!("{ip}:{port}").to_socket_addrs().ok()?.next()?;
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(180)));
+
+    // Try up to 2 quick non-intrusive probes (bus_id 0xFE = diagnostic ping, never hijacks live OBS peer!)
+    let mut rx = [0u8; 64];
+    for _ in 0..2 {
+        let t0 = Instant::now();
+        let ts_us = uptime_ms() * 1000;
+        let pkt = encode_hello(0xFE, ts_us);
+        if sock.send_to(&pkt, addr).is_err() {
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            match sock.recv_from(&mut rx) {
+                Ok((n, _)) => {
+                    if decode_pong(&rx[..n]).is_some() {
+                        let rtt = (t0.elapsed().as_micros() as f32) / 1000.0;
+                        return Some((rtt * 100.0).round() / 100.0);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    None
+}
+
+fn probe_tcp_studio(ip: &str, port: u16) -> (bool, Option<f32>, String, String, u32, bool) {
+    if ip.is_empty() {
+        return (false, None, String::new(), String::new(), 0, false);
+    }
+    let Some(addr) = format!("{ip}:{port}")
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut it| it.next())
+    else {
+        return (false, None, String::new(), String::new(), 0, false);
+    };
+    let t0 = Instant::now();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(600)) else {
+        return (false, None, String::new(), String::new(), 0, false);
+    };
+    let rtt = ((t0.elapsed().as_micros() as f32) / 1000.0 * 100.0).round() / 100.0;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let req = format!("GET /api/state HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return (true, Some(rtt), String::new(), String::new(), 0, false);
+    }
+    let mut raw = Vec::with_capacity(8192);
+    let mut buf = [0u8; 2048];
+    while raw.len() < 65_536 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(_) => break,
+        }
+    }
+    let txt = String::from_utf8_lossy(&raw);
+    let body = txt.split("\r\n\r\n").nth(1).unwrap_or("");
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        let ver = v
+            .get("version")
+            .or_else(|| v.get("app_version"))
+            .and_then(|x| x.as_str())
+            .map(|s| if s.starts_with('v') { s.to_string() } else { format!("v{s}") })
+            .unwrap_or_default();
+        let link = v
+            .get("companion")
+            .and_then(|c| c.get("detected_link_type"))
+            .or_else(|| v.get("config").and_then(|c| c.get("network_mode")))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let fms = v
+            .get("config")
+            .and_then(|c| c.get("frame_ms"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32;
+        let streaming = v
+            .get("streaming")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        return (true, Some(rtt), ver, link, fms, streaming);
+    }
+    (true, Some(rtt), String::new(), String::new(), 0, false)
+}
+
+pub fn run_diagnostics() -> DiagnosticsReport {
+    let mut sender = ensure_sender_discovery();
+    // Same-PC convenience fallback: if no LAN beacon seen, probe localhost :48280 to detect local Studio!
+    let mut discovery_ok = !sender.ip.is_empty();
+    let probe_ip = if !sender.ip.is_empty() {
+        sender.ip.clone()
+    } else {
+        "127.0.0.1".to_string()
+    };
+
+    let (tcp_ok, tcp_rtt_ms, studio_version, studio_link_type, studio_frame_ms, studio_streaming) =
+        probe_tcp_studio(&probe_ip, sender.web_port);
+
+    if !discovery_ok && tcp_ok {
+        sender.ip = "127.0.0.1".to_string();
+        if sender.hostname.is_empty() {
+            sender.hostname = "This PC (Localhost)".to_string();
+        }
+        discovery_ok = true;
+    }
+
+    let (audio_snaps, cam_snaps) = snapshot_sources();
+    let targets = [
+        ("Game Bus", sender.game_port),
+        ("Chat Bus", sender.chat_port),
+        ("Gaming PC Mic", sender.mic_port),
+    ];
+
+    let mut buses = Vec::with_capacity(3);
+    let mut udp_ok_count = 0usize;
+
+    for (name, port) in targets {
+        let matched = audio_snaps.iter().find(|s| s.port == port);
+        let source_present = matched.is_some();
+        let bound_ok = matched.map(|s| s.bound_ok).unwrap_or(false);
+
+        // Reuse live RTT if active source already measured a fresh pong (<5s); else run direct probe.
+        let rtt = matched
+            .and_then(|s| s.rtt_ms)
+            .or_else(|| {
+                if discovery_ok {
+                    probe_udp_port_rtt(&sender.ip, port)
+                } else {
+                    None
+                }
+            });
+        let reachable = rtt.is_some() || matched.map(|s| s.active).unwrap_or(false);
+        if reachable {
+            udp_ok_count += 1;
+        }
+        buses.push(BusProbeResult {
+            name,
+            port,
+            reachable,
+            rtt_ms: rtt,
+            source_present,
+            bound_ok,
+        });
+    }
+
+    let diagnosis_code = if !discovery_ok && !tcp_ok {
+        "sender_offline"
+    } else if tcp_ok && udp_ok_count == 0 {
+        "firewall_udp"
+    } else if audio_snaps.is_empty() && cam_snaps.is_empty() {
+        "no_sources"
+    } else if tcp_ok && udp_ok_count == 3 {
+        "ok"
+    } else {
+        "partial"
+    };
+
+    DiagnosticsReport {
+        diagnosis_code,
+        sender_ip: sender.ip,
+        sender_hostname: sender.hostname,
+        discovery_ok,
+        tcp_studio_ok: tcp_ok,
+        tcp_port: sender.web_port,
+        tcp_rtt_ms,
+        studio_version,
+        studio_link_type,
+        studio_frame_ms,
+        studio_streaming,
+        buses,
+        dll_path: current_dll_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        audio_source_count: audio_snaps.len(),
+        cam_source_count: cam_snaps.len(),
+    }
+}

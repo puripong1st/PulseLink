@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PulseLink OBS Settings</title>
+<style>
+  :root {
+    --bg: #070B12;
+    --card: #0D1420;
+    --card-2: #111A2A;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-hi: rgba(56, 189, 248, 0.35);
+    --text: #F1F5F9;
+    --muted: #94A3B8;
+    --sky: #38BDF8;
+    --green: #22C55E;
+    --amber: #F59E0B;
+    --red: #EF4444;
+    --radius: 14px;
+    --font: "Sarabun", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.08), transparent 45%), var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 18px 20px 26px;
+    min-height: 100vh;
+    user-select: none;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; border-radius: var(--radius);
+    background: var(--card); border: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(34,197,94,0.16));
+    border: 1px solid rgba(56,189,248,0.35);
+    display: grid; place-items: center; color: var(--sky);
+  }
+  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .hdr-right { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.7); color: var(--muted);
+  }
+  .pill.ok { color: var(--green); border-color: rgba(34,197,94,0.32); background: rgba(34,197,94,0.1); }
+  .pill.sky { color: var(--sky); border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.1); }
+  .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); }
+  .pill.err { color: var(--red); border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.1); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .card-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 14.5px; font-weight: 700; color: var(--text);
+  }
+  .card-title svg { color: var(--sky); flex-shrink: 0; }
+
+  .btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button {
+    font-family: var(--font); font-size: 13px; font-weight: 600;
+    padding: 8px 13px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+    display: inline-flex; align-items: center; gap: 7px;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  button:hover:not(:disabled) { border-color: var(--border-hi); background: #162236; }
+  button:disabled { opacity: 0.52; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #0284C7, #0EA5E9);
+    border-color: rgba(56,189,248,0.55); color: #fff;
+  }
+  button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #0369A1, #0284C7); }
+  button.success {
+    background: linear-gradient(135deg, #16A34A, #22C55E);
+    border-color: rgba(34,197,94,0.55); color: #052E16;
+  }
+  button.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  button.lang-btn { padding: 5px 10px; font-size: 12px; }
+
+  .diag-banner {
+    padding: 11px 13px; border-radius: 10px; font-size: 13px;
+    border: 1px solid var(--border); background: var(--card-2);
+    display: flex; align-items: flex-start; gap: 10px;
+  }
+  .diag-banner.ok { border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.08); color: #DCFCE7; }
+  .diag-banner.warn { border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.08); color: #FEF3C7; }
+  .diag-banner.err { border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.08); color: #FEE2E2; }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-box {
+    background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px;
+  }
+  .stat-label { font-size: 11.5px; color: var(--muted); }
+  .stat-val { font-size: 14px; font-weight: 700; margin-top: 2px; font-family: var(--mono); word-break: break-all; }
+
+  .probe-list { display: flex; flex-direction: column; gap: 7px; }
+  .probe-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 12px;
+  }
+  .probe-left { display: flex; align-items: center; gap: 9px; }
+  .probe-name { font-weight: 600; font-size: 13px; }
+  .probe-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+  .src-list { display: flex; flex-direction: column; gap: 8px; }
+  .src-item {
+    background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .src-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .src-metrics {
+    display: flex; flex-wrap: wrap; gap: 12px;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+  }
+  .src-metrics strong { color: var(--text); font-weight: 600; }
+
+  .empty {
+    text-align: center; padding: 16px 12px; color: var(--muted);
+    background: rgba(15,23,42,0.45); border: 1px dashed var(--border); border-radius: 10px;
+    font-size: 13px;
+  }
+  .mono-path {
+    font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+    background: rgba(2,6,23,0.6); border: 1px solid var(--border);
+    padding: 6px 9px; border-radius: 7px; word-break: break-all; user-select: text;
+  }
+  .toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%) translateY(16px);
+    background: #0F172A; border: 1px solid var(--border-hi); color: var(--text);
+    padding: 8px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45); opacity: 0; pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  a.link { color: var(--sky); text-decoration: none; font-size: 12.5px; font-weight: 600; }
+  a.link:hover { text-decoration: underline; }
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="header">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12h3l3-8 4 16 3-8h7" />
+        </svg>
+      </div>
+      <div>
+        <h1>PulseLink OBS Settings</h1>
+        <div class="brand-sub">
+          <span id="hdrVer">v2.0.2</span>
+          <span>•</span>
+          <span data-i18n="ecoBadge">Zero-Idle Panel (0% CPU เมื่อปิด)</span>
+        </div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <span class="pill ok" id="hdrLinkPill"><span class="dot"></span><span id="hdrLinkTxt">...</span></span>
+      <button class="lang-btn" id="langToggle" type="button">EN</button>
+    </div>
+  </header>
+
+  <!-- CARD 1: Connection & Diagnostics Test -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+        <span data-i18n="diagTitle">ทดสอบการเชื่อมต่อ &amp; วินิจฉัยระบบ</span>
+      </div>
+      <div class="btn-row">
+        <button class="sm" id="btnTestToneAll" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <span data-i18n="btnTestTone">ทดสอบเสียงเข้า OBS</span>
+        </button>
+        <button class="primary sm" id="btnRunDiag" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+          <span data-i18n="btnRunDiag">เริ่มทดสอบทั้งหมด</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="stat-box">
+        <div class="stat-label" data-i18n="lblGamingPc">เครื่องเล่นเกมที่ค้นพบ (Auto-Discover)</div>
+        <div class="stat-val" id="valSenderIp">-</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label" data-i18n="lblStudioApi">สถานะ PulseLink Studio (TCP 48280)</div>
+        <div class="stat-val" id="valStudioStatus">-</div>
+      </div>
+    </div>
+
+    <div class="diag-banner" id="diagBanner">
+      <span id="diagBannerText" data-i18n="diagHint">กด "เริ่มทดสอบทั้งหมด" เพื่อเช็ก LAN IP, Ping RTT, พอร์ต UDP/TCP และ Firewall อัตโนมัติ</span>
+    </div>
+
+    <div class="probe-list" id="probeList"></div>
+  </section>
+
+  <!-- CARD 2: Live Source Monitor -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2" />
+          <path d="M8 21h8" /><path d="M12 17v4" />
+        </svg>
+        <span data-i18n="monitorTitle">มอนิเตอร์ Source ใน OBS แบบสด</span>
+      </div>
+      <span class="pill sky" id="srcCountPill">0 Sources</span>
+    </div>
+    <div class="src-list" id="srcList">
+      <div class="empty" data-i18n="emptySources">ยังไม่มี PulseLink Source ในฉาก OBS นี้ (กด + เพิ่มแหล่งสัญญาณ → PulseLink Audio / Camera Receiver)</div>
+    </div>
+  </section>
+
+  <!-- CARD 3: OBS Plugin Updater -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span data-i18n="updTitle">อัปเดตปลั๊กอิน OBS (SHA-256 Verified)</span>
+      </div>
+      <div class="btn-row">
+        <button class="sm" id="btnCheckUpd" type="button">
+          <span data-i18n="btnCheckUpd">เช็กอัปเดต</span>
+        </button>
+        <button class="success sm" id="btnApplyUpd" type="button" style="display:none">
+          <span data-i18n="btnApplyUpd">อัปเดตและรีสตาร์ท OBS</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="diag-banner" id="updBanner">
+      <div style="display:flex;flex-direction:column;gap:4px;width:100%">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong id="updStateTxt">-</strong>
+          <a class="link" id="updReleaseLink" href="https://github.com/puripong1st/PulseLink/releases" target="_blank" rel="noreferrer" data-i18n="viewReleases">ดูหน้า GitHub Releases</a>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted)" id="updSubTxt" data-i18n="updIdleHint">ไม่เชื่อมต่ออินเทอร์เน็ตเองตอนเปิด OBS — กด "เช็กอัปเดต" เมื่อต้องการตรวจสอบเวอร์ชันล่าสุด</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="stat-label" style="margin-bottom:4px" data-i18n="lblDllPath">ตำแหน่งไฟล์ปลั๊กอินที่ติดตั้งอยู่</div>
+      <div class="mono-path" id="valDllPath">-</div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const I18N = {
+    th: {
+      ecoBadge: 'Zero-Idle Panel (0% CPU เมื่อปิด)',
+      diagTitle: 'ทดสอบการเชื่อมต่อ & วินิจฉัยระบบ',
+      btnTestTone: 'ทดสอบเสียงเข้า OBS',
+      btnRunDiag: 'เริ่มทดสอบทั้งหมด',
+      btnTesting: 'กำลังทดสอบ...',
+      lblGamingPc: 'เครื่องเล่นเกมที่ค้นพบ (Auto-Discover)',
+      lblStudioApi: 'สถานะ PulseLink Studio (TCP 48280)',
+      diagHint: 'กด "เริ่มทดสอบทั้งหมด" เพื่อเช็ก LAN IP, Ping RTT, พอร์ต UDP/TCP และ Firewall อัตโนมัติ',
+      monitorTitle: 'มอนิเตอร์ Source ใน OBS แบบสด',
+      emptySources: 'ยังไม่มี PulseLink Source ในฉาก OBS นี้ (กด + เพิ่มแหล่งสัญญาณ → PulseLink Audio / Camera Receiver)',
+      updTitle: 'อัปเดตปลั๊กอิน OBS (SHA-256 Verified)',
+      btnCheckUpd: 'เช็กอัปเดต',
+      btnChecking: 'กำลังเช็ก...',
+      btnApplyUpd: 'อัปเดตและรีสตาร์ท OBS',
+      viewReleases: 'ดูหน้า GitHub Releases',
+      updIdleHint: 'ไม่เชื่อมต่ออินเทอร์เน็ตเองตอนเปิด OBS — กด "เช็กอัปเดต" เมื่อต้องการตรวจสอบเวอร์ชันล่าสุด',
+      lblDllPath: 'ตำแหน่งไฟล์ปลั๊กอินที่ติดตั้งอยู่',
+      notFoundYet: 'ยังไม่พบ (รอสัญญาณ LAN)',
+      notTested: 'ยังไม่ได้ทดสอบ',
+      connected: 'เชื่อมต่อแล้ว',
+      standby: 'รอสัญญาณ',
+      active: 'กำลังรับเสียง',
+      hidden: 'ซ่อนอยู่ (ไฟกล้องดับ)',
+      waiting: 'รอเชื่อมต่อ',
+      beepBtn: 'ยิงเสียงทดสอบ',
+      toneSent: 'ส่งเสียง Beep เข้า OBS Audio Mixer แล้ว ({n} แหล่งสัญญาณ)',
+      toneNone: 'ยังไม่มี PulseLink Audio Receiver ในฉาก OBS — กรุณาเพิ่มแหล่งสัญญาณก่อน',
+      diagOk: 'เชื่อมต่อสมบูรณ์ครบทุกช่องทาง! เสียงและกล้องพร้อมสตรีมไร้ดีเลย์',
+      diagFirewall: 'เจอ PulseLink Studio (TCP 48280 ผ่าน) แต่พอร์ต UDP 48200–48202 ไม่ตอบกลับ — แนะนำเช็ก Windows Firewall หรือเปิด Private Network',
+      diagOffline: 'ยังไม่พบ PulseLink Studio บนเครือข่าย LAN — ตรวจสอบว่าเปิดโปรแกรม PulseLink Studio บนเครื่องเล่นเกมและอยู่วงแลนเดียวกันแล้ว',
+      diagNoSources: 'เครือข่ายปกติและเจอเครื่องเล่นเกมแล้ว แต่ยังไม่ได้เพิ่ม PulseLink Source เข้าฉาก OBS',
+      diagPartial: 'เชื่อมต่อได้บางส่วน — ตรวจสอบสถานะแต่ละพอร์ตด้านล่าง',
+      reachable: 'ผ่าน',
+      blocked: 'ไม่ตอบกลับ / บล็อก',
+      updCurrent: 'เวอร์ชันปัจจุบัน {v}',
+      updUpToDate: 'เป็นเวอร์ชันล่าสุดแล้ว ({v})',
+      updAvailable: 'พบเวอร์ชันใหม่ {v} พร้อมอัปเดต (ตรวจ SHA-256 อัตโนมัติ)',
+      updDownloading: 'กำลังดาวน์โหลดและตรวจสอบลายเซ็น SHA-256...',
+      updApplying: 'ยืนยัน SHA-256 ผ่านแล้ว! กำลังปิด OBS เพื่อสลับปลั๊กอินและเปิดใหม่ให้อัตโนมัติ...',
+      updError: 'ตรวจสอบ/อัปเดตไม่สำเร็จ: {msg}',
+    },
+    en: {
+      ecoBadge: 'Zero-Idle Panel (0% CPU when closed)',
+      diagTitle: 'Connection & System Diagnostics',
+      btnTestTone: 'OBS Audio Test Tone',
+      btnRunDiag: 'Run Full Diagnostics',
+      btnTesting: 'Testing...',
+      lblGamingPc: 'Discovered Gaming PC (Auto-Discover)',
+      lblStudioApi: 'PulseLink Studio Status (TCP 48280)',
+      diagHint: 'Click "Run Full Diagnostics" to test LAN IP, Ping RTT, UDP/TCP ports, and Windows Firewall.',
+      monitorTitle: 'Live OBS Source Monitor',
+      emptySources: 'No PulseLink sources in this OBS scene yet (Click + Add Source → PulseLink Audio / Camera Receiver)',
+      updTitle: 'OBS Plugin Updater (SHA-256 Verified)',
+      btnCheckUpd: 'Check Updates',
+      btnChecking: 'Checking...',
+      btnApplyUpd: 'Update & Restart OBS',
+      viewReleases: 'View GitHub Releases',
+      updIdleHint: 'Zero network traffic on OBS boot — click "Check Updates" whenever you want to check.',
+      lblDllPath: 'Installed Plugin DLL Path',
+      notFoundYet: 'Not discovered yet',
+      notTested: 'Not tested yet',
+      connected: 'CONNECTED',
+      standby: 'STANDBY',
+      active: 'ACTIVE',
+      hidden: 'HIDDEN (LED OFF)',
+      waiting: 'WAITING',
+      beepBtn: 'Test Beep',
+      toneSent: 'Sent test chime into OBS Audio Mixer ({n} source(s))',
+      toneNone: 'No PulseLink Audio Receiver found in OBS — add one first',
+      diagOk: 'All checks passed! Audio & Camera buses are reachable and ready.',
+      diagFirewall: 'TCP 48280 reached PulseLink Studio, but UDP 48200–48202 did not reply — check Windows Firewall / Private Network.',
+      diagOffline: 'PulseLink Studio not found on LAN — make sure PulseLink Studio is running on the Gaming PC on the same network.',
+      diagNoSources: 'Network & Gaming PC are healthy, but no PulseLink sources have been added to OBS yet.',
+      diagPartial: 'Partially reachable — inspect individual bus results below.',
+      reachable: 'OK',
+      blocked: 'NO REPLY / BLOCKED',
+      updCurrent: 'Installed {v}',
+      updUpToDate: 'Up to date ({v})',
+      updAvailable: 'New version {v} available (SHA-256 verified)',
+      updDownloading: 'Downloading pulselink-obs.dll & verifying SHA-256...',
+      updApplying: 'SHA-256 verified! Closing OBS safely to swap plugin and relaunch...',
+      updError: 'Update error: {msg}',
+    }
+  };
+
+  let lang = localStorage.getItem('pulselink_obs_lang') || 'th';
+  let lastStatus = null;
+  let lastDiag = null;
+  const $ = (id) => document.getElementById(id);
+
+  function t(key, vars) {
+    let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, v);
+    return s;
+  }
+
+  function applyLang() {
+    document.documentElement.lang = lang;
+    $('langToggle').textContent = lang === 'th' ? 'EN' : 'ไทย';
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    if (lastStatus) renderStatus(lastStatus);
+    if (lastDiag) renderDiag(lastDiag);
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function renderStatus(data) {
+    lastStatus = data;
+    $('hdrVer').textContent = data.plugin_version || 'v2.0.2';
+    $('valDllPath').textContent = data.dll_path || '-';
+
+    const d = data.discovered || {};
+    if (d.ip) {
+      $('valSenderIp').textContent = d.hostname ? `${d.ip} (${d.hostname})` : d.ip;
+      $('hdrLinkPill').className = 'pill ok';
+      $('hdrLinkTxt').textContent = d.ip;
+    } else if (!lastDiag || !lastDiag.sender_ip) {
+      $('valSenderIp').textContent = t('notFoundYet');
+      $('hdrLinkPill').className = 'pill warn';
+      $('hdrLinkTxt').textContent = t('standby');
+    }
+
+    const audio = data.audio_sources || [];
+    const cam = data.cam_sources || [];
+    const total = audio.length + cam.length;
+    $('srcCountPill').textContent = `${total} Source${total === 1 ? '' : 's'}`;
+
+    const list = $('srcList');
+    if (total === 0) {
+      list.innerHTML = `<div class="empty">${escapeHtml(t('emptySources'))}</div>`;
+    } else {
+      let html = '';
+      for (const s of audio) {
+        const pillCls = s.active ? 'ok' : (s.bound_ok ? 'sky' : 'err');
+        const pillTxt = s.active ? t('active') : (s.bound_ok ? t('standby') : 'PORT BUSY');
+        const rttStr = s.rtt_ms != null ? `${s.rtt_ms.toFixed(1)} ms` : '-';
+        html += `
+          <div class="src-item">
+            <div class="src-top">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="probe-name">${escapeHtml(s.bus_name)}</span>
+                <span class="probe-meta">UDP ${s.port}</span>
+                <span class="pill ${pillCls}"><span class="dot"></span>${escapeHtml(pillTxt)}</span>
+              </div>
+              <button class="sm" type="button" onclick="window.__plBeep(${s.id})">${escapeHtml(t('beepBtn'))}</button>
+            </div>
+            <div class="src-metrics">
+              <span>RTT: <strong>${rttStr}</strong></span>
+              <span>Jitter: <strong>${s.jitter_ms} ms</strong></span>
+              <span>RX: <strong>${s.packets_received}</strong></span>
+              <span>FEC Fixed: <strong>${s.packets_recovered}</strong></span>
+              <span>Loss: <strong>${s.loss_pct.toFixed(2)}%</strong></span>
+            </div>
+          </div>`;
+      }
+      for (const c of cam) {
+        const pillCls = c.connected ? 'ok' : (c.visible ? 'warn' : 'sky');
+        const pillTxt = c.connected ? t('connected') : (c.visible ? t('waiting') : t('hidden'));
+        const res = (c.width > 0 && c.height > 0) ? `${c.width}x${c.height}` : '-';
+        html += `
+          <div class="src-item">
+            <div class="src-top">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="probe-name">PulseLink Camera Receiver</span>
+                <span class="pill ${pillCls}"><span class="dot"></span>${escapeHtml(pillTxt)}</span>
+              </div>
+            </div>
+            <div class="src-metrics">
+              <span>Resolution: <strong>${res}</strong></span>
+              <span>FPS: <strong>${c.fps.toFixed(1)}</strong></span>
+              <span>Frames: <strong>${c.frames_total}</strong></span>
+            </div>
+          </div>`;
+      }
+      list.innerHTML = html;
+    }
+
+    renderUpdate(data.update || {});
+  }
+
+  function renderUpdate(u) {
+    const st = u.state || 'idle';
+    const banner = $('updBanner');
+    const applyBtn = $('btnApplyUpd');
+    const checkBtn = $('btnCheckUpd');
+    if (u.release_url) $('updReleaseLink').href = u.release_url;
+
+    checkBtn.disabled = (st === 'checking' || st === 'downloading' || st === 'applying');
+    checkBtn.textContent = st === 'checking' ? t('btnChecking') : t('btnCheckUpd');
+    applyBtn.style.display = (st === 'available') ? 'inline-flex' : 'none';
+    applyBtn.disabled = (st === 'downloading' || st === 'applying');
+
+    banner.className = 'diag-banner';
+    if (st === 'up_to_date') {
+      banner.classList.add('ok');
+      $('updStateTxt').textContent = t('updUpToDate', { v: u.current_version || '' });
+      $('updSubTxt').textContent = u.message || '';
+    } else if (st === 'available') {
+      banner.classList.add('warn');
+      $('updStateTxt').textContent = t('updAvailable', { v: u.latest_version || '' });
+      $('updSubTxt').textContent = `${u.current_version} → ${u.latest_version}`;
+    } else if (st === 'downloading') {
+      $('updStateTxt').textContent = t('updDownloading');
+      $('updSubTxt').textContent = u.message || '';
+    } else if (st === 'applying') {
+      banner.classList.add('ok');
+      $('updStateTxt').textContent = t('updApplying');
+      $('updSubTxt').textContent = u.message || '';
+    } else if (st === 'error') {
+      banner.classList.add('err');
+      $('updStateTxt').textContent = t('updError', { msg: u.message || '' });
+      $('updSubTxt').textContent = '';
+    } else {
+      $('updStateTxt').textContent = t('updCurrent', { v: u.current_version || 'v2.0.2' });
+      $('updSubTxt').textContent = t('updIdleHint');
+    }
+  }
+
+  function renderDiag(r) {
+    lastDiag = r;
+    if (r.sender_ip) {
+      $('valSenderIp').textContent = r.sender_hostname ? `${r.sender_ip} (${r.sender_hostname})` : r.sender_ip;
+    }
+    if (r.tcp_studio_ok) {
+      const link = r.studio_link_type ? r.studio_link_type.toUpperCase() : 'TCP';
+      const fms = r.studio_frame_ms ? ` • ${r.studio_frame_ms}ms` : '';
+      const rtt = r.tcp_rtt_ms != null ? ` • ${r.tcp_rtt_ms.toFixed(1)}ms` : '';
+      $('valStudioStatus').textContent = `ONLINE ${r.studio_version || ''} (${link}${fms}${rtt})`;
+    } else {
+      $('valStudioStatus').textContent = 'OFFLINE';
+    }
+
+    const banner = $('diagBanner');
+    banner.className = 'diag-banner';
+    const map = {
+      ok: ['ok', 'diagOk'],
+      firewall_udp: ['err', 'diagFirewall'],
+      sender_offline: ['err', 'diagOffline'],
+      no_sources: ['warn', 'diagNoSources'],
+      partial: ['warn', 'diagPartial'],
+    };
+    const [cls, key] = map[r.diagnosis_code] || ['warn', 'diagPartial'];
+    banner.classList.add(cls);
+    $('diagBannerText').textContent = t(key);
+
+    const list = $('probeList');
+    let html = `
+      <div class="probe-row">
+        <div class="probe-left">
+          <span class="probe-name">PulseLink Studio / Camera</span>
+          <span class="probe-meta">TCP ${r.tcp_port}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="probe-meta">${r.tcp_rtt_ms != null ? r.tcp_rtt_ms.toFixed(1) + ' ms' : '-'}</span>
+          <span class="pill ${r.tcp_studio_ok ? 'ok' : 'err'}"><span class="dot"></span>${escapeHtml(r.tcp_studio_ok ? t('reachable') : t('blocked'))}</span>
+        </div>
+      </div>`;
+    for (const b of (r.buses || [])) {
+      html += `
+        <div class="probe-row">
+          <div class="probe-left">
+            <span class="probe-name">${escapeHtml(b.name)}</span>
+            <span class="probe-meta">UDP ${b.port}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="probe-meta">${b.rtt_ms != null ? b.rtt_ms.toFixed(1) + ' ms' : '-'}</span>
+            <span class="pill ${b.reachable ? 'ok' : 'err'}"><span class="dot"></span>${escapeHtml(b.reachable ? t('reachable') : t('blocked'))}</span>
+          </div>
+        </div>`;
+    }
+    list.innerHTML = html;
+  }
+
+  async function pollStatus() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      if (res.ok) renderStatus(await res.json());
+    } catch (_) {}
+  }
+
+  async function triggerTone(id) {
+    try {
+      const url = id ? `/api/test-tone?id=${id}` : '/api/test-tone';
+      const res = await fetch(url, { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) showToast(t('toneSent', { n: data.triggered_sources }));
+      else showToast(t('toneNone'));
+    } catch (_) {}
+  }
+  window.__plBeep = (id) => triggerTone(id);
+
+  $('btnTestToneAll').addEventListener('click', () => triggerTone(null));
+
+  $('btnRunDiag').addEventListener('click', async () => {
+    const btn = $('btnRunDiag');
+    btn.disabled = true;
+    btn.querySelector('span').textContent = t('btnTesting');
+    try {
+      const res = await fetch('/api/diagnostics', { method: 'POST' });
+      if (res.ok) renderDiag(await res.json());
+    } catch (_) {}
+    btn.disabled = false;
+    btn.querySelector('span').textContent = t('btnRunDiag');
+  });
+
+  $('btnCheckUpd').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/update/check', { method: 'POST' });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.update) renderUpdate(d.update);
+      }
+    } catch (_) {}
+  });
+
+  $('btnApplyUpd').addEventListener('click', async () => {
+    $('btnApplyUpd').disabled = true;
+    try {
+      const res = await fetch('/api/update/apply', { method: 'POST' });
+      const d = await res.json();
+      if (d.update) renderUpdate(d.update);
+      else if (d.error) showToast(d.error);
+    } catch (_) {}
+  });
+
+  $('langToggle').addEventListener('click', () => {
+    lang = lang === 'th' ? 'en' : 'th';
+    localStorage.setItem('pulselink_obs_lang', lang);
+    applyLang();
+  });
+
+  // Immediately release on-demand HTTP server thread inside OBS when window closes!
+  window.addEventListener('pagehide', () => {
+    try { navigator.sendBeacon('/api/close'); } catch (_) {}
+  });
+
+  applyLang();
+  pollStatus();
+  setInterval(pollStatus, 1200);
+})();
+</script>
+</body>
+</html>

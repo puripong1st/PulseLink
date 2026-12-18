@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-obs"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 
 [lib]
@@ -10,4 +10,13 @@ crate-type = ["cdylib"]
 [dependencies]
 pulselink-proto = { path = "../pulselink-proto" }
 zune-jpeg = "0.5"
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Networking_WinHttp",
+    "Win32_Security_Cryptography",
+] }

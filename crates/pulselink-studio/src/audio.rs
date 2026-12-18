@@ -887,8 +887,11 @@ fn poll_obs_hello_and_reply_pong(
 ) {
     let mut rx = [0u8; 32];
     while let Ok((n, src)) = sock.recv_from(&mut rx) {
-        if let Some((_b, ts_us)) = decode_hello(&rx[..n]) {
-            *peer = Some((src, Instant::now()));
+        if let Some((req_bus, ts_us)) = decode_hello(&rx[..n]) {
+            // Bus 0xFE = non-intrusive OBS Diagnostics RTT probe; reply PONG without redirecting live audio peer
+            if req_bus != 0xFE {
+                *peer = Some((src, Instant::now()));
+            }
             let pong = encode_pong(bus_id, ts_us);
             let _ = sock.send_to(&pong, src);
         }
