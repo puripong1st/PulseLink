@@ -7,19 +7,21 @@
 //!   uses Windows 11 Dark Titlebar, opens in <5 ms, and frees 100% of resources on close (`0.00%` idle CPU).
 
 use crate::telemetry::{
-    detect_obs_link_type, get_discovered_sender, run_diagnostics, snapshot_return_filters,
-    snapshot_sources, trigger_test_tone, uptime_ms, DiagnosticsReport, SceneHealthSnapshot,
-    PLUGIN_VERSION,
+    clear_diagnostic_history, detect_obs_link_type, diagnosis_label, diagnostic_history_count,
+    diagnostic_history_enabled, diagnostic_history_text, diagnostic_loss_warning_threshold,
+    get_discovered_sender, record_diagnostic_history, run_diagnostics,
+    set_diagnostic_history_enabled, snapshot_return_filters, snapshot_sources, trigger_test_tone,
+    uptime_ms, DiagnosticsReport, SceneHealthSnapshot, PLUGIN_VERSION,
 };
-use crate::updater::{
-    check_for_updates_async, download_and_apply_update_async, get_update_status,
-};
+use crate::updater::{check_for_updates_async, download_and_apply_update_async, get_update_status};
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -32,15 +34,18 @@ use windows_sys::Win32::Graphics::Gdi::{
     PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    GetSaveFileNameW, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer,
-    LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MSG, SW_SHOW, WM_CLOSE,
-    WM_DESTROY, WM_ERASEBKGND, WM_GETICON, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_PAINT, WM_SETCURSOR, WM_SETICON, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN,
-    WS_OVERLAPPED, WS_SYSMENU,
+    LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND,
+    MB_ICONINFORMATION, MB_OK, MB_YESNO, MSG, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND,
+    WM_GETICON, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+    WM_SETICON, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 const VK_ESCAPE: usize = 0x1B;
@@ -49,9 +54,11 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_BORDER_COLOR: u32 = 34;
 const DWMWA_CAPTION_COLOR: u32 = 35;
 const TIMER_REFRESH_ID: usize = 1;
+const IDYES: i32 = 6;
+const IDNO: i32 = 7;
 
 const BASE_W: i32 = 690;
-const BASE_H: i32 = 650;
+const BASE_H: i32 = 720;
 
 static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static DIALOG_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -107,6 +114,12 @@ pub fn open_panel() {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionId {
     TestConnection,
+    CopyDiagnosticReport,
+    ToggleDiagnosticHistory,
+    ClearDiagnosticHistory,
+    ViewDiagnosticHistory,
+    CycleLossWarningThreshold,
+    ToggleReportDetail,
     TestTone,
     CopyDockUrl,
     AutoSetup,
@@ -136,15 +149,35 @@ struct AsyncResults {
     banner_kind: u8, // 0=info, 1=ok, 2=warn, 3=err
 }
 
+struct LossSample {
+    at: Instant,
+    received: u64,
+    lost: u64,
+}
+
+struct LossWatch {
+    source_id: u64,
+    samples: VecDeque<LossSample>,
+}
+
+fn loss_delta_percent(first_rx: u64, first_lost: u64, last_rx: u64, last_lost: u64) -> Option<f32> {
+    let received = last_rx.saturating_sub(first_rx);
+    let lost = last_lost.saturating_sub(first_lost);
+    let total = received + lost;
+    (total >= 100).then_some((lost as f32 / total as f32) * 100.0)
+}
+
 struct DialogState {
     dpi: i32,
     lang_th: bool,
     include_music: bool,
     vod_exclude_t2: bool,
+    report_full_details: bool,
     hover: Option<ActionId>,
     pressed: Option<ActionId>,
     hits: Vec<HitItem>,
     async_res: Arc<Mutex<AsyncResults>>,
+    loss_watch: Vec<LossWatch>,
     font_regular: HFONT,
     font_bold: HFONT,
     font_title: HFONT,
@@ -189,10 +222,12 @@ impl DialogState {
             lang_th: true,
             include_music: true,
             vod_exclude_t2: true,
+            report_full_details: false,
             hover: None,
             pressed: None,
             hits: Vec::with_capacity(24),
             async_res,
+            loss_watch: Vec::with_capacity(6),
             font_regular: mk_font("Segoe UI", 13, FW_NORMAL as i32),
             font_bold: mk_font("Segoe UI", 13, FW_SEMIBOLD as i32),
             font_title: mk_font("Segoe UI", 15, FW_BOLD as i32),
@@ -210,6 +245,77 @@ impl DialogState {
             g.banner_kind = kind;
             g.banner_msg = msg;
         }
+    }
+}
+
+fn recent_window_packet_loss(
+    st: &mut DialogState,
+    sources: &[crate::telemetry::AudioSourceSnapshot],
+) -> Option<f32> {
+    let now = Instant::now();
+    st.loss_watch
+        .retain(|watch| sources.iter().any(|source| source.id == watch.source_id));
+    let mut worst = None::<f32>;
+    for source in sources {
+        let idx = match st
+            .loss_watch
+            .iter()
+            .position(|watch| watch.source_id == source.id)
+        {
+            Some(idx) => idx,
+            None => {
+                st.loss_watch.push(LossWatch {
+                    source_id: source.id,
+                    samples: VecDeque::with_capacity(36),
+                });
+                st.loss_watch.len() - 1
+            }
+        };
+        let watch = &mut st.loss_watch[idx];
+        let should_sample = watch
+            .samples
+            .back()
+            .map(|sample| sample.at.elapsed() >= Duration::from_millis(800))
+            .unwrap_or(true);
+        if should_sample {
+            watch.samples.push_back(LossSample {
+                at: now,
+                received: source.packets_received,
+                lost: source.packets_lost,
+            });
+        }
+        while watch
+            .samples
+            .front()
+            .map(|sample| now.duration_since(sample.at) > Duration::from_secs(30))
+            .unwrap_or(false)
+        {
+            watch.samples.pop_front();
+        }
+        let Some(first) = watch.samples.front() else {
+            continue;
+        };
+        let Some(last) = watch.samples.back() else {
+            continue;
+        };
+        if let Some(pct) = loss_delta_percent(first.received, first.lost, last.received, last.lost)
+        {
+            worst = Some(worst.map(|current| current.max(pct)).unwrap_or(pct));
+        }
+    }
+    worst
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loss_delta_percent;
+
+    #[test]
+    fn packet_loss_window_uses_counter_deltas_and_minimum_sample_size() {
+        let loss = loss_delta_percent(1_000, 20, 1_100, 30).unwrap();
+        assert!((loss - 9.09).abs() < 0.02);
+        assert!(loss_delta_percent(1_000, 20, 1_050, 24).is_none());
+        assert!(loss_delta_percent(1_100, 30, 10, 0).is_none());
     }
 }
 
@@ -275,6 +381,42 @@ fn copy_text_to_clipboard(text: &str) -> bool {
         CloseClipboard();
         ok
     }
+}
+
+fn save_report_file(hwnd: HWND, text: &str, th: bool) -> bool {
+    let mut path = [0u16; 32_768];
+    let default_name = to_wide("PulseLink-Diagnostic-Report.txt");
+    path[..default_name.len()].copy_from_slice(&default_name);
+    let filter = to_wide(if th {
+        "รายงาน PulseLink (*.txt)\0*.txt\0ไฟล์ทั้งหมด\0*.*\0\0"
+    } else {
+        "PulseLink report (*.txt)\0*.txt\0All files\0*.*\0\0"
+    });
+    let title = to_wide(if th {
+        "บันทึกรายงานตรวจระบบ"
+    } else {
+        "Save diagnostic report"
+    });
+    let ext = to_wide("txt");
+    let mut dialog: OPENFILENAMEW = unsafe { zeroed() };
+    dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = hwnd;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.nFilterIndex = 1;
+    dialog.lpstrFile = path.as_mut_ptr();
+    dialog.nMaxFile = path.len() as u32;
+    dialog.lpstrTitle = title.as_ptr();
+    dialog.lpstrDefExt = ext.as_ptr();
+    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
+        return false;
+    }
+    let len = path
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(path.len());
+    let destination = std::path::PathBuf::from(String::from_utf16_lossy(&path[..len]));
+    std::fs::write(destination, text.as_bytes()).is_ok()
 }
 
 fn run_native_dialog(owner_hwnd: HWND) {
@@ -403,13 +545,7 @@ fn run_native_dialog(owner_hwnd: HWND) {
     }
 }
 
-fn draw_round_box(
-    hdc: HDC,
-    r: RECT,
-    radius: i32,
-    fill_col: u32,
-    border_col: u32,
-) {
+fn draw_round_box(hdc: HDC, r: RECT, radius: i32, fill_col: u32, border_col: u32) {
     unsafe {
         let brush = CreateSolidBrush(fill_col);
         let pen = CreatePen(PS_SOLID as i32, 1, border_col);
@@ -434,19 +570,18 @@ fn draw_hline(hdc: HDC, x1: i32, x2: i32, y: i32, col: u32) {
     }
 }
 
-fn draw_text(
-    hdc: HDC,
-    text: &str,
-    mut r: RECT,
-    font: HFONT,
-    color: u32,
-    flags: u32,
-) {
+fn draw_text(hdc: HDC, text: &str, mut r: RECT, font: HFONT, color: u32, flags: u32) {
     unsafe {
         let old_f = SelectObject(hdc, font);
         SetTextColor(hdc, color);
         let w = to_wide(text);
-        DrawTextW(hdc, w.as_ptr(), (w.len() - 1) as i32, &mut r, flags | DT_NOPREFIX);
+        DrawTextW(
+            hdc,
+            w.as_ptr(),
+            (w.len() - 1) as i32,
+            &mut r,
+            flags | DT_NOPREFIX,
+        );
         SelectObject(hdc, old_f);
     }
 }
@@ -542,8 +677,16 @@ fn draw_checkbox(
         hdc,
         bx,
         st.sc(4),
-        if checked { rgb(2, 132, 199) } else { rgb(30, 34, 44) },
-        if checked { rgb(56, 189, 248) } else { rgb(82, 92, 114) },
+        if checked {
+            rgb(2, 132, 199)
+        } else {
+            rgb(30, 34, 44)
+        },
+        if checked {
+            rgb(56, 189, 248)
+        } else {
+            rgb(82, 92, 114)
+        },
     );
     if checked {
         draw_text(
@@ -606,6 +749,10 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         let update = get_update_status();
         let obs_link = detect_obs_link_type();
         let ar = st.async_res.lock().map(|g| g.clone()).unwrap_or_default();
+        let loss_threshold = diagnostic_loss_warning_threshold();
+        let recent_loss = recent_window_packet_loss(st, &audio_sources);
+        let live_loss_warning =
+            recent_loss.filter(|loss| loss_threshold > 0.0 && *loss >= loss_threshold);
 
         // Colors matching OBS Yami / Moonlight OBS Settings + PulseLink accents
         let c_card = rgb(36, 40, 50);
@@ -623,7 +770,7 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         // CARD 1: Gaming PC & Connection (Table styled like Moonlight OBS Settings)
         // ====================================================================
         let c1_top = st.sc(12);
-        let c1_h = st.sc(168);
+        let c1_h = st.sc(248);
         draw_round_box(
             mem_dc,
             RECT {
@@ -734,7 +881,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             && sender.last_seen_ms > 0
             && now.saturating_sub(sender.last_seen_ms) < 20_000;
         let pc_name = if sender.hostname.is_empty() {
-            if th { "(กำลังรอสัญญาณ LAN...)" } else { "(Waiting for LAN beacon...)" }
+            if th {
+                "(กำลังรอสัญญาณ LAN...)"
+            } else {
+                "(Waiting for LAN beacon...)"
+            }
         } else {
             &sender.hostname
         };
@@ -744,9 +895,17 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             format!("{}:{}", sender.ip, sender.web_port)
         };
         let pc_status = if online {
-            if th { "ออนไลน์ (พร้อมใช้งาน)" } else { "Online / Ready" }
+            if th {
+                "ออนไลน์ (พร้อมใช้งาน)"
+            } else {
+                "Online / Ready"
+            }
         } else if !sender.ip.is_empty() {
-            if th { "ออฟไลน์ / รอเชื่อมต่อ..." } else { "Offline / Waiting..." }
+            if th {
+                "ออฟไลน์ / รอเชื่อมต่อ..."
+            } else {
+                "Offline / Waiting..."
+            }
         } else if th {
             "ยังไม่พบเครื่องเกม"
         } else {
@@ -779,7 +938,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                     right: xs[i + 1] - st.sc(4),
                     bottom: ty1 + hdr_h + row_h,
                 },
-                if i == 1 { st.font_mono } else { st.font_regular },
+                if i == 1 {
+                    st.font_mono
+                } else {
+                    st.font_regular
+                },
                 r_cols[i],
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
@@ -798,7 +961,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 bottom: b1_y + btn_h,
             },
             if ar.diag_running {
-                if th { "กำลังทดสอบ..." } else { "Testing..." }
+                if th {
+                    "กำลังทดสอบ..."
+                } else {
+                    "Testing..."
+                }
             } else if th {
                 "ทดสอบการเชื่อมต่อ"
             } else {
@@ -816,7 +983,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 right: tx1 + st.sc(294),
                 bottom: b1_y + btn_h,
             },
-            if th { "ยิงเสียงทดสอบ OBS" } else { "OBS Test Tone" },
+            if th {
+                "ยิงเสียงทดสอบ OBS"
+            } else {
+                "OBS Test Tone"
+            },
             ActionId::TestTone,
             0,
         );
@@ -829,17 +1000,40 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 right: tx1 + st.sc(456),
                 bottom: b1_y + btn_h,
             },
-            if th { "คัดลอกลิงก์ OBS Dock" } else { "Copy OBS Dock URL" },
+            if th {
+                "คัดลอกลิงก์ OBS Dock"
+            } else {
+                "Copy OBS Dock URL"
+            },
             ActionId::CopyDockUrl,
             0,
         );
 
         // Status/Diagnostics Banner line inside Card 1
         let bn_y = b1_y + btn_h + st.sc(8);
-        let bn_text = if !ar.banner_msg.is_empty() {
+        let bn_text = if let Some(loss) = live_loss_warning {
+            if th {
+                format!(
+                    "คุณภาพเครือข่าย: Packet Loss ช่วง 30 วินาที {loss:.1}% (เกณฑ์ {:.0}%)",
+                    loss_threshold
+                )
+            } else {
+                format!(
+                    "Network quality: 30-second packet loss {loss:.1}% (threshold {:.0}%)",
+                    loss_threshold
+                )
+            }
+        } else if !ar.banner_msg.is_empty() {
             ar.banner_msg.clone()
         } else if let Some(ref d) = ar.diag {
             let ok_n = d.buses.iter().filter(|b| b.reachable).count();
+            let worst_loss = d
+                .buses
+                .iter()
+                .filter_map(|b| b.loss_pct)
+                .reduce(f32::max)
+                .map(|loss| format!("{loss:.1}%"))
+                .unwrap_or_else(|| "-".to_string());
             let rtt_str = d
                 .buses
                 .first()
@@ -848,31 +1042,53 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 .unwrap_or_else(|| "-".to_string());
             if th {
                 format!(
-                    "ผลทดสอบ: TCP {} | UDP ผ่าน {}/{} พอร์ต (Game/Chat/Music/Mic/Return) | RTT {}",
+                    "ผลทดสอบ: TCP {} | UDP ผ่าน {}/{} | RTT {} | Loss {}",
                     if d.tcp_studio_ok { "OK" } else { "FAIL" },
                     ok_n,
                     d.buses.len(),
-                    rtt_str
+                    rtt_str,
+                    worst_loss
                 )
             } else {
                 format!(
-                    "Diagnostics: TCP {} | UDP {}/{} ports reachable (Game/Chat/Music/Mic/Return) | RTT {}",
+                    "Diagnostics: TCP {} | UDP {}/{} ports | RTT {} | Loss {}",
                     if d.tcp_studio_ok { "OK" } else { "FAIL" },
                     ok_n,
                     d.buses.len(),
-                    rtt_str
+                    rtt_str,
+                    worst_loss
                 )
             }
         } else if th {
             "กด \"ทดสอบการเชื่อมต่อ\" เพื่อเช็ก LAN/Wi-Fi, RTT และพอร์ต UDP 48200-48204 ทั้งหมด".to_string()
         } else {
-            "Click \"Test Connection\" to verify LAN/Wi-Fi RTT and all UDP ports 48200-48204.".to_string()
+            "Click \"Test Connection\" to verify LAN/Wi-Fi RTT and all UDP ports 48200-48204."
+                .to_string()
         };
-        let bn_col = match ar.banner_kind {
-            1 => c_green,
-            2 => c_amber,
-            3 => c_red,
-            _ => c_muted,
+        let bn_col = if live_loss_warning.is_some() {
+            c_amber
+        } else {
+            match ar.banner_kind {
+                1 => c_green,
+                2 => c_amber,
+                3 => c_red,
+                _ => c_muted,
+            }
+        };
+        let history_on = diagnostic_history_enabled();
+        let history_count = diagnostic_history_count();
+        let history_y = c1_top + c1_h - st.sc(34);
+        let threshold_y = history_y - st.sc(32);
+        let history_label = if th {
+            if history_on {
+                format!("ประวัติล่าสุด: {history_count}/20")
+            } else {
+                "ประวัติล่าสุด: ปิด".to_string()
+            }
+        } else if history_on {
+            format!("Recent history: {history_count}/20")
+        } else {
+            "Recent history: Off".to_string()
         };
         draw_text(
             mem_dc,
@@ -881,11 +1097,163 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 left: tx1,
                 top: bn_y,
                 right: tx2,
-                bottom: bn_y + st.sc(22),
+                bottom: bn_y + st.sc(18),
             },
             st.font_regular,
             bn_col,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        if live_loss_warning.is_some() {
+            draw_text(
+                mem_dc,
+                if th {
+                    "ตรวจ Wi-Fi/LAN หรือใช้สาย LAN; เปิด FEC เพื่อช่วยกู้แพ็กเก็ตที่หาย"
+                } else {
+                    "Check Wi-Fi/LAN, try wired LAN, or enable FEC to recover lost packets."
+                },
+                RECT {
+                    left: tx1,
+                    top: bn_y + st.sc(17),
+                    right: tx2,
+                    bottom: threshold_y - st.sc(3),
+                },
+                st.font_regular,
+                c_amber,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        } else if let Some(ref d) = ar.diag {
+            draw_text(
+                mem_dc,
+                if th {
+                    d.recommendation_th
+                } else {
+                    d.recommendation_en
+                },
+                RECT {
+                    left: tx1,
+                    top: bn_y + st.sc(17),
+                    right: tx2,
+                    bottom: threshold_y - st.sc(3),
+                },
+                st.font_regular,
+                if d.diagnosis_code == "ok" {
+                    c_green
+                } else {
+                    c_amber
+                },
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
+        let loss_label = if loss_threshold == 0.0 {
+            if th {
+                "เตือน Packet Loss: ปิด".to_string()
+            } else {
+                "Loss alert: Off".to_string()
+            }
+        } else if th {
+            format!("เตือน Packet Loss: {loss_threshold:.0}%")
+        } else {
+            format!("Loss alert: {loss_threshold:.0}%")
+        };
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1,
+                top: threshold_y,
+                right: tx1 + st.sc(170),
+                bottom: threshold_y + btn_h,
+            },
+            &loss_label,
+            ActionId::CycleLossWarningThreshold,
+            0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(178),
+                top: threshold_y,
+                right: tx1 + st.sc(360),
+                bottom: threshold_y + btn_h,
+            },
+            if th {
+                if st.report_full_details {
+                    "รายงาน: รายละเอียดเพิ่ม"
+                } else {
+                    "รายงาน: สรุปเท่านั้น"
+                }
+            } else if st.report_full_details {
+                "Report: Extended details"
+            } else {
+                "Report: Summary only"
+            },
+            ActionId::ToggleReportDetail,
+            0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1,
+                top: history_y,
+                right: tx1 + st.sc(170),
+                bottom: history_y + btn_h,
+            },
+            &history_label,
+            ActionId::ToggleDiagnosticHistory,
+            0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(178),
+                top: history_y,
+                right: tx1 + st.sc(285),
+                bottom: history_y + btn_h,
+            },
+            if th {
+                "ล้างประวัติ"
+            } else {
+                "Clear History"
+            },
+            ActionId::ClearDiagnosticHistory,
+            0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(293),
+                top: history_y,
+                right: tx1 + st.sc(435),
+                bottom: history_y + btn_h,
+            },
+            if th {
+                "ตรวจรายงาน / คัดลอก"
+            } else {
+                "Review / Copy Report"
+            },
+            ActionId::CopyDiagnosticReport,
+            0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(443),
+                top: history_y,
+                right: tx1 + st.sc(570),
+                bottom: history_y + btn_h,
+            },
+            if th {
+                "ดูประวัติ"
+            } else {
+                "View History"
+            },
+            ActionId::ViewDiagnosticHistory,
+            0,
         );
 
         // ====================================================================
@@ -1010,7 +1378,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             cb_y,
             st.sc(215),
             inc_m,
-            if th { "เพิ่มช่อง Music / VOD (48204)" } else { "Include Music / VOD (48204)" },
+            if th {
+                "เพิ่มช่อง Music / VOD (48204)"
+            } else {
+                "Include Music / VOD (48204)"
+            },
             ActionId::ToggleIncludeMusic,
         );
         draw_checkbox(
@@ -1020,7 +1392,11 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             cb_y,
             st.sc(245),
             vod_t2,
-            if th { "ปิด Music จาก VOD Track 2 อัตโนมัติ" } else { "Exclude Music from VOD Track 2" },
+            if th {
+                "ปิด Music จาก VOD Track 2 อัตโนมัติ"
+            } else {
+                "Exclude Music from VOD Track 2"
+            },
             ActionId::ToggleVodTrack2,
         );
 
@@ -1169,7 +1545,12 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             let status_s = if a.active {
                 "LIVE".to_string()
             } else if a.bound_ok {
-                if th { "รอเสียง" } else { "Waiting" }.to_string()
+                if th {
+                    "รอเสียง"
+                } else {
+                    "Waiting"
+                }
+                .to_string()
             } else {
                 "Bind Err".to_string()
             };
@@ -1415,9 +1796,17 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             0,
         );
         let upd_label = if update.state == "available" {
-            if th { "ติดตั้งอัปเดตทันที" } else { "Install Update" }
+            if th {
+                "ติดตั้งอัปเดตทันที"
+            } else {
+                "Install Update"
+            }
         } else if update.state == "checking" {
-            if th { "กำลังเช็ก..." } else { "Checking..." }
+            if th {
+                "กำลังเช็ก..."
+            } else {
+                "Checking..."
+            }
         } else if th {
             "เช็กอัปเดต"
         } else {
@@ -1498,9 +1887,11 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 st.set_banner(
                     2,
                     if th {
-                        "ยังไม่มี PulseLink Audio Source ในฉาก — กดปุ่มสร้าง Source 1 คลิกก่อนครับ".to_string()
+                        "ยังไม่มี PulseLink Audio Source ในฉาก — กดปุ่มสร้าง Source 1 คลิกก่อนครับ"
+                            .to_string()
                     } else {
-                        "No PulseLink Audio sources in scene yet — click Auto-Setup first.".to_string()
+                        "No PulseLink Audio sources in scene yet — click Auto-Setup first."
+                            .to_string()
                     },
                 );
             }
@@ -1520,6 +1911,272 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 );
             }
         }
+        ActionId::CopyDiagnosticReport => {
+            let report = st.async_res.lock().ok().and_then(|g| g.diag.clone());
+            let Some(report) = report else {
+                st.set_banner(
+                    2,
+                    if th {
+                        "รันการตรวจระบบก่อน เพื่อสร้างรายงาน".to_string()
+                    } else {
+                        "Run Test Connection first to create a report.".to_string()
+                    },
+                );
+                return;
+            };
+            let ok_count = report.buses.iter().filter(|bus| bus.reachable).count();
+            let worst_loss = report
+                .buses
+                .iter()
+                .filter_map(|bus| bus.loss_pct)
+                .reduce(f32::max)
+                .map(|loss| format!("{loss:.1}%"))
+                .unwrap_or_else(|| "-".to_string());
+            let loss_threshold_label = if report.loss_warning_threshold_pct == 0.0 {
+                if th {
+                    "ปิด".to_string()
+                } else {
+                    "off".to_string()
+                }
+            } else {
+                format!("{:.0}%", report.loss_warning_threshold_pct)
+            };
+            let advice = if th {
+                report.recommendation_th
+            } else {
+                report.recommendation_en
+            };
+            let extended = if st.report_full_details {
+                let buses = report
+                    .buses
+                    .iter()
+                    .map(|bus| {
+                        format!(
+                            "{} {}: {} | RTT {} | Loss {}",
+                            bus.name,
+                            bus.port,
+                            if bus.reachable { "OK" } else { "FAIL" },
+                            bus.rtt_ms
+                                .map(|rtt| format!("{rtt:.1} ms"))
+                                .unwrap_or_else(|| "-".to_string()),
+                            bus.loss_pct
+                                .map(|loss| format!("{loss:.1}%"))
+                                .unwrap_or_else(|| "-".to_string())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\r\n");
+                if th {
+                    format!(
+                        "\r\n\r\nเครื่องส่ง: {} ({})\r\nเวอร์ชัน Studio: {}\r\nเครือข่าย: {} | เฟรม: {} ms | กำลังส่ง: {}\r\nPulseLink Source ใน OBS: เสียง {} / กล้อง {}\r\nพาธไฟล์ปลั๊กอิน: {}\r\n{}",
+                        report.sender_hostname,
+                        report.sender_ip,
+                        report.studio_version,
+                        report.studio_link_type,
+                        report.studio_frame_ms,
+                        report.studio_streaming,
+                        report.audio_source_count,
+                        report.cam_source_count,
+                        report.dll_path,
+                        buses
+                    )
+                } else {
+                    format!(
+                        "\r\n\r\nSender: {} ({})\r\nStudio version: {}\r\nLink: {} | frame: {} ms | streaming: {}\r\nOBS PulseLink sources: audio {} / camera {}\r\nPlugin file: {}\r\n{}",
+                        report.sender_hostname,
+                        report.sender_ip,
+                        report.studio_version,
+                        report.studio_link_type,
+                        report.studio_frame_ms,
+                        report.studio_streaming,
+                        report.audio_source_count,
+                        report.cam_source_count,
+                        report.dll_path,
+                        buses
+                    )
+                }
+            } else {
+                String::new()
+            };
+            // Summary mode omits IP, host name, and DLL path; extended mode shows them in preview first.
+            let text = if th {
+                format!(
+                    "PulseLink — รายงานตรวจระบบ\r\nผลวินิจฉัย: {}\r\nTCP Studio: {}\r\nUDP: ผ่าน {}/{} พอร์ต\r\nPacket Loss สูงสุดสะสม: {} (เกณฑ์เตือน {})\r\nคำแนะนำ: {}{}\r\n\r\nเลือก Yes เพื่อคัดลอก หรือ No เพื่อบันทึกเป็นไฟล์.",
+                    diagnosis_label(report.diagnosis_code, th),
+                    if report.tcp_studio_ok { "ผ่าน" } else { "ไม่ผ่าน" },
+                    ok_count,
+                    report.buses.len(),
+                    worst_loss,
+                    loss_threshold_label,
+                    advice,
+                    extended
+                )
+            } else {
+                format!(
+                    "PulseLink — Diagnostic Report\r\nDiagnosis: {}\r\nStudio TCP: {}\r\nUDP: {}/{} ports\r\nHighest cumulative packet loss: {} (warning threshold {})\r\nRecommendation: {}{}\r\n\r\nChoose Yes to copy or No to save as a file.",
+                    diagnosis_label(report.diagnosis_code, th),
+                    if report.tcp_studio_ok { "passed" } else { "failed" },
+                    ok_count,
+                    report.buses.len(),
+                    worst_loss,
+                    loss_threshold_label,
+                    advice,
+                    extended
+                )
+            };
+            let prompt = to_wide(&text);
+            let title = to_wide(if th {
+                "ตรวจเนื้อหารายงานก่อนคัดลอก"
+            } else {
+                "Review report before copying"
+            });
+            let choice = unsafe {
+                MessageBoxW(
+                    hwnd,
+                    prompt.as_ptr(),
+                    title.as_ptr(),
+                    MB_YESNO | MB_ICONINFORMATION,
+                )
+            };
+            if choice == IDYES {
+                let copied = copy_text_to_clipboard(&text);
+                st.set_banner(
+                    if copied { 1 } else { 3 },
+                    if th {
+                        if copied {
+                            "คัดลอกรายงานที่ตรวจแล้ว".to_string()
+                        } else {
+                            "คัดลอกรายงานไม่สำเร็จ".to_string()
+                        }
+                    } else if copied {
+                        "Copied the reviewed report.".to_string()
+                    } else {
+                        "Could not copy the report.".to_string()
+                    },
+                );
+            } else if choice == IDNO {
+                let saved = save_report_file(hwnd, &text, th);
+                if saved {
+                    st.set_banner(
+                        1,
+                        if th {
+                            "บันทึกรายงานที่ตรวจแล้วเรียบร้อย".to_string()
+                        } else {
+                            "Saved the reviewed report.".to_string()
+                        },
+                    );
+                }
+            }
+        }
+        ActionId::ToggleDiagnosticHistory => {
+            let enabled = !diagnostic_history_enabled();
+            let ok = set_diagnostic_history_enabled(enabled);
+            st.set_banner(
+                if ok { 1 } else { 3 },
+                if th {
+                    if enabled {
+                        "เปิดประวัติตรวจระบบแล้ว (เก็บในเครื่องสูงสุด 20 รายการ)".to_string()
+                    } else {
+                        "ปิดและล้างประวัติตรวจระบบแล้ว".to_string()
+                    }
+                } else if enabled {
+                    "Diagnostic history enabled (local, up to 20 entries).".to_string()
+                } else {
+                    "Diagnostic history disabled and cleared.".to_string()
+                },
+            );
+        }
+        ActionId::ClearDiagnosticHistory => {
+            let prompt = to_wide(if th {
+                "ล้างประวัติตรวจระบบที่เก็บในเครื่องทั้งหมดหรือไม่?"
+            } else {
+                "Clear all locally stored diagnostic history?"
+            });
+            let title = to_wide(if th {
+                "ยืนยันการล้างประวัติ"
+            } else {
+                "Confirm history clear"
+            });
+            if unsafe {
+                MessageBoxW(
+                    hwnd,
+                    prompt.as_ptr(),
+                    title.as_ptr(),
+                    MB_YESNO | MB_ICONINFORMATION,
+                )
+            } != IDYES
+            {
+                return;
+            }
+            let ok = clear_diagnostic_history();
+            st.set_banner(
+                if ok { 1 } else { 3 },
+                if th {
+                    "ล้างประวัติตรวจระบบในเครื่องแล้ว".to_string()
+                } else {
+                    "Local diagnostic history cleared.".to_string()
+                },
+            );
+        }
+        ActionId::ViewDiagnosticHistory => {
+            let text = to_wide(&diagnostic_history_text(th));
+            let title = to_wide(if th {
+                "ประวัติตรวจระบบ PulseLink"
+            } else {
+                "PulseLink Diagnostic History"
+            });
+            unsafe {
+                MessageBoxW(
+                    hwnd,
+                    text.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+        }
+        ActionId::CycleLossWarningThreshold => {
+            match crate::telemetry::cycle_diagnostic_loss_warning_threshold() {
+                Some(value) => st.set_banner(
+                    1,
+                    if th {
+                        if value == 0.0 {
+                            "ปิดการแจ้งเตือน Packet Loss แล้ว".to_string()
+                        } else {
+                            format!("ตั้งเกณฑ์เตือน Packet Loss ที่ {value:.0}% แล้ว")
+                        }
+                    } else if value == 0.0 {
+                        "Packet loss alerts disabled.".to_string()
+                    } else {
+                        format!("Packet loss warning threshold set to {value:.0}%.")
+                    },
+                ),
+                None => st.set_banner(
+                    3,
+                    if th {
+                        "บันทึกเกณฑ์เตือนไม่สำเร็จ".to_string()
+                    } else {
+                        "Could not save the warning threshold.".to_string()
+                    },
+                ),
+            }
+        }
+        ActionId::ToggleReportDetail => {
+            st.report_full_details = !st.report_full_details;
+            st.set_banner(
+                0,
+                if th {
+                    if st.report_full_details {
+                        "รายงานแบบละเอียดจะมี IP ชื่อเครื่อง และพาธไฟล์ปลั๊กอิน; ตรวจเนื้อหาก่อนบันทึกหรือคัดลอก".to_string()
+                    } else {
+                        "รายงานจะแสดงเฉพาะผลตรวจและคำแนะนำ โดยไม่ใส่ตัวระบุเครื่อง".to_string()
+                    }
+                } else if st.report_full_details {
+                    "Extended reports include IP, host name, and plugin path. Review before copying or saving.".to_string()
+                } else {
+                    "Summary reports contain checks and recommendations without machine identifiers.".to_string()
+                },
+            );
+        }
         ActionId::TestConnection => {
             let ar = st.async_res.clone();
             if let Ok(mut g) = ar.lock() {
@@ -1532,6 +2189,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
             let hwnd_val = hwnd as isize;
             thread::spawn(move || {
                 let rep = run_diagnostics();
+                record_diagnostic_history(&rep);
                 let health = crate::inspect_obs_scene_health();
                 if let Ok(mut g) = ar.lock() {
                     g.diag = Some(rep);
@@ -1587,7 +2245,10 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 }
             });
         }
-        ActionId::SyncMinus10 | ActionId::SyncZero | ActionId::SyncPlus10 | ActionId::SyncPlus25 => {
+        ActionId::SyncMinus10
+        | ActionId::SyncZero
+        | ActionId::SyncPlus10
+        | ActionId::SyncPlus25 => {
             let (audio, _) = snapshot_sources();
             let cur = audio.first().map(|a| a.sync_offset_ms).unwrap_or(0);
             let target = match action {

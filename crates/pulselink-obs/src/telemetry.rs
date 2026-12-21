@@ -5,13 +5,15 @@ use pulselink_proto::{
     DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
     DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, HELLO_FLAG_WIFI,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry, MIB_IFROW};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
@@ -63,10 +65,7 @@ static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub fn uptime_ms() -> u64 {
-    BOOT_INSTANT
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_millis() as u64
+    BOOT_INSTANT.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 #[inline]
@@ -148,10 +147,7 @@ pub fn record_discovered_sender(
 }
 
 pub fn get_discovered_sender() -> DiscoveredSender {
-    sender_slot()
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default()
+    sender_slot().lock().map(|s| s.clone()).unwrap_or_default()
 }
 
 /// Lock-free atomic metrics updated by each `PulseLink Audio Receiver` source thread.
@@ -258,7 +254,9 @@ pub fn unregister_return_filter(id: u64) {
     }
 }
 
-pub fn list_audio_source_ptrs(target_id: Option<u64>) -> Vec<(u64, usize, Arc<AudioSourceMetrics>)> {
+pub fn list_audio_source_ptrs(
+    target_id: Option<u64>,
+) -> Vec<(u64, usize, Arc<AudioSourceMetrics>)> {
     AUDIO_REGISTRY
         .get()
         .and_then(|r| r.lock().ok())
@@ -414,11 +412,12 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                     let active = last_rx > 0 && now.saturating_sub(last_rx) < 2500;
                     let last_pong = m.last_pong_ms.load(Ordering::Relaxed);
                     let rtt_us = m.rtt_us.load(Ordering::Relaxed);
-                    let rtt_ms = if last_pong > 0 && now.saturating_sub(last_pong) < 5000 && rtt_us > 0 {
-                        Some((rtt_us as f32) / 1000.0)
-                    } else {
-                        None
-                    };
+                    let rtt_ms =
+                        if last_pong > 0 && now.saturating_sub(last_pong) < 5000 && rtt_us > 0 {
+                            Some((rtt_us as f32) / 1000.0)
+                        } else {
+                            None
+                        };
                     let bus_name = match m.bus_preset.load(Ordering::Relaxed) {
                         0 => "Game Bus",
                         1 => "Chat Bus",
@@ -511,11 +510,15 @@ pub struct BusProbeResult {
     pub rtt_ms: Option<f32>,
     pub source_present: bool,
     pub bound_ok: bool,
+    pub loss_pct: Option<f32>,
 }
 
 #[derive(Clone, Serialize)]
 pub struct DiagnosticsReport {
     pub diagnosis_code: &'static str,
+    pub recommendation_th: &'static str,
+    pub recommendation_en: &'static str,
+    pub loss_warning_threshold_pct: f32,
     pub sender_ip: String,
     pub sender_hostname: String,
     pub discovery_ok: bool,
@@ -530,6 +533,294 @@ pub struct DiagnosticsReport {
     pub dll_path: String,
     pub audio_source_count: usize,
     pub cam_source_count: usize,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct DiagnosticHistory {
+    enabled: bool,
+    #[serde(default = "default_diagnostic_loss_threshold")]
+    loss_warning_threshold_pct: f32,
+    entries: Vec<DiagnosticHistoryEntry>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct DiagnosticHistoryEntry {
+    checked_at_unix_secs: u64,
+    diagnosis_code: String,
+    tcp_studio_ok: bool,
+    reachable_udp_ports: usize,
+    total_udp_ports: usize,
+}
+
+static DIAGNOSTIC_HISTORY_LOCK: Mutex<()> = Mutex::new(());
+static DIAGNOSTIC_HISTORY_ENABLED: OnceLock<AtomicBool> = OnceLock::new();
+static DIAGNOSTIC_HISTORY_COUNT: OnceLock<AtomicUsize> = OnceLock::new();
+static DIAGNOSTIC_LOSS_THRESHOLD_BITS: OnceLock<AtomicU32> = OnceLock::new();
+
+fn default_diagnostic_loss_threshold() -> f32 {
+    3.0
+}
+
+fn diagnostic_history_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|root| {
+        PathBuf::from(root)
+            .join("PulseLink")
+            .join("diagnostics.json")
+    })
+}
+
+fn read_diagnostic_history() -> DiagnosticHistory {
+    let Some(path) = diagnostic_history_path() else {
+        return DiagnosticHistory {
+            enabled: true,
+            loss_warning_threshold_pct: default_diagnostic_loss_threshold(),
+            entries: Vec::new(),
+        };
+    };
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(DiagnosticHistory {
+            enabled: true,
+            loss_warning_threshold_pct: default_diagnostic_loss_threshold(),
+            entries: Vec::new(),
+        })
+}
+
+fn write_diagnostic_history(history: &DiagnosticHistory) -> bool {
+    let Some(path) = diagnostic_history_path() else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let Ok(bytes) = serde_json::to_vec_pretty(history) else {
+        return false;
+    };
+    std::fs::write(path, bytes).is_ok()
+}
+
+pub fn diagnostic_history_enabled() -> bool {
+    DIAGNOSTIC_HISTORY_ENABLED
+        .get_or_init(|| AtomicBool::new(read_diagnostic_history().enabled))
+        .load(Ordering::Relaxed)
+}
+
+pub fn diagnostic_history_count() -> usize {
+    DIAGNOSTIC_HISTORY_COUNT
+        .get_or_init(|| AtomicUsize::new(read_diagnostic_history().entries.len()))
+        .load(Ordering::Relaxed)
+}
+
+pub fn diagnostic_loss_warning_threshold() -> f32 {
+    f32::from_bits(
+        DIAGNOSTIC_LOSS_THRESHOLD_BITS
+            .get_or_init(|| {
+                AtomicU32::new(
+                    read_diagnostic_history()
+                        .loss_warning_threshold_pct
+                        .to_bits(),
+                )
+            })
+            .load(Ordering::Relaxed),
+    )
+}
+
+pub fn cycle_diagnostic_loss_warning_threshold() -> Option<f32> {
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return None;
+    };
+    let mut history = read_diagnostic_history();
+    let next = if history.loss_warning_threshold_pct == 3.0 {
+        1.0
+    } else if history.loss_warning_threshold_pct == 1.0 {
+        5.0
+    } else if history.loss_warning_threshold_pct == 5.0 {
+        0.0
+    } else {
+        3.0
+    };
+    history.loss_warning_threshold_pct = next;
+    if write_diagnostic_history(&history) {
+        DIAGNOSTIC_LOSS_THRESHOLD_BITS
+            .get_or_init(|| AtomicU32::new(next.to_bits()))
+            .store(next.to_bits(), Ordering::Relaxed);
+        Some(next)
+    } else {
+        None
+    }
+}
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let seconds_in_day = unix_secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    let hour = seconds_in_day / 3_600;
+    let minute = (seconds_in_day % 3_600) / 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+pub fn diagnostic_history_text(th: bool) -> String {
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return if th {
+            "อ่านประวัติไม่สำเร็จ"
+        } else {
+            "Could not read diagnostic history."
+        }
+        .to_string();
+    };
+    let history = read_diagnostic_history();
+    if history.entries.is_empty() {
+        return if th {
+            "ยังไม่มีประวัติการตรวจระบบ"
+        } else {
+            "No diagnostic checks have been saved yet."
+        }
+        .to_string();
+    }
+    let mut text = if th {
+        "ประวัติตรวจระบบล่าสุด (เก็บในเครื่อง)\r\n".to_string()
+    } else {
+        "Recent diagnostic history (stored locally)\r\n".to_string()
+    };
+    for entry in history.entries.iter().rev() {
+        let status = diagnosis_label(&entry.diagnosis_code, th);
+        text.push_str(&format!(
+            "{} | {} | TCP {} | UDP {}/{}\r\n",
+            format_utc_timestamp(entry.checked_at_unix_secs),
+            status,
+            if entry.tcp_studio_ok { "OK" } else { "FAIL" },
+            entry.reachable_udp_ports,
+            entry.total_udp_ports
+        ));
+    }
+    text
+}
+
+pub fn set_diagnostic_history_enabled(enabled: bool) -> bool {
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return false;
+    };
+    let mut history = read_diagnostic_history();
+    history.enabled = enabled;
+    if !enabled {
+        history.entries.clear();
+    }
+    let saved = write_diagnostic_history(&history);
+    if saved {
+        DIAGNOSTIC_HISTORY_ENABLED
+            .get_or_init(|| AtomicBool::new(enabled))
+            .store(enabled, Ordering::Relaxed);
+        if !enabled {
+            DIAGNOSTIC_HISTORY_COUNT
+                .get_or_init(|| AtomicUsize::new(0))
+                .store(0, Ordering::Relaxed);
+        }
+    }
+    saved
+}
+
+pub fn clear_diagnostic_history() -> bool {
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return false;
+    };
+    let mut history = read_diagnostic_history();
+    history.entries.clear();
+    let saved = write_diagnostic_history(&history);
+    if saved {
+        DIAGNOSTIC_HISTORY_COUNT
+            .get_or_init(|| AtomicUsize::new(0))
+            .store(0, Ordering::Relaxed);
+    }
+    saved
+}
+
+pub fn record_diagnostic_history(report: &DiagnosticsReport) {
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return;
+    };
+    let mut history = read_diagnostic_history();
+    if !diagnostic_history_enabled() || !history.enabled {
+        return;
+    }
+    history.entries.push(DiagnosticHistoryEntry {
+        checked_at_unix_secs: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        diagnosis_code: report.diagnosis_code.to_string(),
+        tcp_studio_ok: report.tcp_studio_ok,
+        reachable_udp_ports: report.buses.iter().filter(|bus| bus.reachable).count(),
+        total_udp_ports: report.buses.len(),
+    });
+    if history.entries.len() > 20 {
+        history.entries.drain(..history.entries.len() - 20);
+    }
+    if write_diagnostic_history(&history) {
+        DIAGNOSTIC_HISTORY_COUNT
+            .get_or_init(|| AtomicUsize::new(history.entries.len()))
+            .store(history.entries.len(), Ordering::Relaxed);
+    }
+}
+
+fn diagnosis_recommendation(code: &str) -> (&'static str, &'static str) {
+    match code {
+        "sender_offline" => (
+            "ไม่พบ PulseLink Studio: ตรวจว่าเปิดอยู่ทั้งสองเครื่องและอยู่เครือข่ายเดียวกัน",
+            "PulseLink Studio was not found. Check that it is running on the other PC and both PCs share a network.",
+        ),
+        "firewall_udp" => (
+            "พบเครื่องแล้วแต่ UDP ไม่ตอบ: ตรวจ Windows Firewall และกฎพอร์ต PulseLink บน Gaming PC",
+            "The PC was found but UDP did not respond. Check Windows Firewall and PulseLink UDP rules on the Gaming PC.",
+        ),
+        "no_sources" => (
+            "เครือข่ายตอบสนอง แต่ยังไม่มี PulseLink Source ใน OBS: ใช้ Auto-Setup แล้วตรวจซ้ำ",
+            "The network responded, but OBS has no PulseLink sources. Run Auto-Setup, then test again.",
+        ),
+        "ok" => (
+            "การเชื่อมต่อหลักผ่านแล้ว หากยังไม่มีเสียง ให้ตรวจระดับเสียงและสถานะ Source ใน OBS",
+            "Core connectivity passed. If audio is still missing, check source levels and source status in OBS.",
+        ),
+        "quality_warning" => (
+            "พบ packet loss สูงกว่าเกณฑ์: ตรวจคุณภาพ Wi-Fi/สาย LAN และลองใช้สาย LAN หรือเปิด FEC",
+            "Packet loss exceeded the warning threshold. Check Wi-Fi/LAN quality, try wired LAN, or enable FEC.",
+        ),
+        _ => (
+            "เชื่อมต่อได้บางส่วน: ตรวจพอร์ตที่ไม่ผ่าน และยืนยันว่า Source ที่ใช้อยู่ถูกเปิดใน OBS",
+            "Connectivity is partial. Check the failed ports and confirm the sources you use are enabled in OBS.",
+        ),
+    }
+}
+
+pub fn diagnosis_label(code: &str, th: bool) -> &'static str {
+    match (code, th) {
+        ("sender_offline", true) => "ไม่พบเครื่องส่ง",
+        ("sender_offline", false) => "Sender not found",
+        ("firewall_udp", true) => "UDP ไม่ตอบสนอง",
+        ("firewall_udp", false) => "UDP not responding",
+        ("no_sources", true) => "ยังไม่มี OBS Source",
+        ("no_sources", false) => "No OBS sources",
+        ("quality_warning", true) => "Packet Loss สูง",
+        ("quality_warning", false) => "High packet loss",
+        ("ok", true) => "เชื่อมต่อปกติ",
+        ("ok", false) => "Connected",
+        (_, true) => "เชื่อมต่อได้บางส่วน",
+        (_, false) => "Partial connection",
+    }
 }
 
 /// Active burst LAN discovery if no sender was seen in the last 6 seconds.
@@ -658,7 +949,13 @@ fn probe_tcp_studio(ip: &str, port: u16) -> (bool, Option<f32>, String, String, 
             .get("version")
             .or_else(|| v.get("app_version"))
             .and_then(|x| x.as_str())
-            .map(|s| if s.starts_with('v') { s.to_string() } else { format!("v{s}") })
+            .map(|s| {
+                if s.starts_with('v') {
+                    s.to_string()
+                } else {
+                    format!("v{s}")
+                }
+            })
             .unwrap_or_default();
         let link = v
             .get("companion")
@@ -720,15 +1017,13 @@ pub fn run_diagnostics() -> DiagnosticsReport {
         let bound_ok = matched.map(|s| s.bound_ok).unwrap_or(false);
 
         // Reuse live RTT if active source already measured a fresh pong (<5s); else run direct probe.
-        let rtt = matched
-            .and_then(|s| s.rtt_ms)
-            .or_else(|| {
-                if discovery_ok {
-                    probe_udp_port_rtt(&sender.ip, port)
-                } else {
-                    None
-                }
-            });
+        let rtt = matched.and_then(|s| s.rtt_ms).or_else(|| {
+            if discovery_ok {
+                probe_udp_port_rtt(&sender.ip, port)
+            } else {
+                None
+            }
+        });
         let reachable = rtt.is_some() || matched.map(|s| s.active).unwrap_or(false);
         if reachable {
             udp_ok_count += 1;
@@ -740,23 +1035,39 @@ pub fn run_diagnostics() -> DiagnosticsReport {
             rtt_ms: rtt,
             source_present,
             bound_ok,
+            loss_pct: matched.and_then(|source| {
+                (source.packets_received + source.packets_lost >= 100).then_some(source.loss_pct)
+            }),
         });
     }
 
+    let loss_warning_threshold_pct = diagnostic_loss_warning_threshold();
+    let excessive_loss = loss_warning_threshold_pct > 0.0
+        && audio_snaps.iter().any(|source| {
+            source.packets_received + source.packets_lost >= 100
+                && source.loss_pct >= loss_warning_threshold_pct
+        });
     let diagnosis_code = if !discovery_ok && !tcp_ok {
         "sender_offline"
     } else if tcp_ok && udp_ok_count == 0 {
         "firewall_udp"
     } else if audio_snaps.is_empty() && cam_snaps.is_empty() {
         "no_sources"
+    } else if tcp_ok && udp_ok_count >= 4 && excessive_loss {
+        "quality_warning"
     } else if tcp_ok && udp_ok_count >= 4 {
         "ok"
     } else {
         "partial"
     };
 
+    let (recommendation_th, recommendation_en) = diagnosis_recommendation(diagnosis_code);
+
     DiagnosticsReport {
         diagnosis_code,
+        recommendation_th,
+        recommendation_en,
+        loss_warning_threshold_pct,
         sender_ip: sender.ip,
         sender_hostname: sender.hostname,
         discovery_ok,
@@ -773,5 +1084,39 @@ pub fn run_diagnostics() -> DiagnosticsReport {
             .unwrap_or_default(),
         audio_source_count: audio_snaps.len(),
         cam_source_count: cam_snaps.len(),
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::{diagnosis_recommendation, format_utc_timestamp};
+
+    #[test]
+    fn recommendations_cover_each_diagnosis_and_are_bilingual() {
+        for code in [
+            "sender_offline",
+            "firewall_udp",
+            "no_sources",
+            "ok",
+            "quality_warning",
+            "partial",
+        ] {
+            let (th, en) = diagnosis_recommendation(code);
+            assert!(!th.is_empty(), "missing Thai recommendation for {code}");
+            assert!(!en.is_empty(), "missing English recommendation for {code}");
+        }
+        assert!(diagnosis_recommendation("ok").0.contains("ผ่านแล้ว"));
+        assert!(diagnosis_recommendation("firewall_udp")
+            .1
+            .contains("Firewall"));
+        assert!(diagnosis_recommendation("quality_warning")
+            .1
+            .contains("FEC"));
+    }
+
+    #[test]
+    fn history_timestamp_format_is_utc_and_handles_leap_years() {
+        assert_eq!(format_utc_timestamp(0), "1970-01-01 00:00 UTC");
+        assert_eq!(format_utc_timestamp(951_782_400), "2000-02-29 00:00 UTC");
     }
 }

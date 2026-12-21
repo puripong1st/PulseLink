@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-obs"
-version = "2.1.2"
+version = "2.1.3"
 edition = "2021"
 
 [lib]
@@ -17,6 +17,7 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Controls_Dialogs",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
     "Win32_NetworkManagement_IpHelper",

@@ -435,6 +435,17 @@
   }
   .save-notice.show{opacity:1;transform:translateY(0)}
   .save-notice.error{border-color:rgba(239,68,68,.55);color:#FCA5A5}
+  .wizard-backdrop{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:16px;background:rgba(3,7,14,.78)}
+  .wizard-backdrop[hidden]{display:none}
+  .wizard-card{width:min(520px,100%);padding:20px;border:1px solid var(--border-strong);border-radius:14px;background:var(--surface);box-shadow:0 24px 80px rgba(0,0,0,.55)}
+  .wizard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .wizard-title{margin:0;font-size:18px}
+  .wizard-copy{margin:10px 0;color:var(--muted)}
+  .wizard-result{padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--bg);font-size:13px}
+  .wizard-result.ok{border-color:rgba(34,197,94,.45);color:#86EFAC}
+  .wizard-result.warn{border-color:rgba(245,158,11,.45);color:#FCD34D}
+  .wizard-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:16px}
+  .wizard-step{font-size:12px;color:var(--muted)}
 
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{transition-duration:.01ms !important;animation-duration:.01ms !important}
@@ -1030,6 +1041,13 @@
   <!-- TAB 4: SETUP (AUDIO CUES, GAME AUTO-PROFILES, LAN & MOONLIGHT) -->
   <!-- ====================================================================== -->
   <div id="pane-setup" class="tab-pane">
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title"><span data-i18n="wizard_title">Setup Assistant</span></h2>
+        <button type="button" class="btn-cyan btn-sm" onclick="launchSetupWizard()" data-i18n="wizard_open">Run setup check</button>
+      </div>
+      <p class="panel-desc" data-i18n="wizard_desc">Check the connection and devices step by step. Optional microphone and camera checks can be skipped.</p>
+    </section>
     <div class="grid-2-eq">
       <!-- Local Headphone Audio Cues -->
       <section class="panel">
@@ -1181,6 +1199,21 @@
     <span><span id="updFoot">-</span> • <a href="https://github.com/puripong1st/PulseLink" target="_blank" rel="noopener" translate="no">github.com/puripong1st/PulseLink</a></span>
   </footer>
 </div>
+<div id="setupWizard" class="wizard-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
+  <section class="wizard-card">
+    <div class="wizard-head">
+      <div><div id="wizardStepLabel" class="wizard-step"></div><h2 id="wizardTitle" class="wizard-title"></h2></div>
+      <button type="button" class="btn-ghost btn-sm" onclick="closeSetupWizard(false)" aria-label="Close setup assistant"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button>
+    </div>
+    <p id="wizardCopy" class="wizard-copy"></p>
+    <div id="wizardResult" class="wizard-result" aria-live="polite"></div>
+    <div class="wizard-actions">
+      <button id="wizardBack" type="button" class="btn-ghost" onclick="stepSetupWizard(-1)"></button>
+      <button id="wizardSkip" type="button" class="btn-ghost" onclick="skipSetupWizardStep()"></button>
+      <button id="wizardNext" type="button" class="btn-cyan" onclick="stepSetupWizard(1)"></button>
+    </div>
+  </section>
+</div>
 <div id="saveNotice" class="save-notice" role="status" aria-live="polite"></div>
 
 <script>
@@ -1193,6 +1226,12 @@ let netLoaded = false;
 let bindingTarget = null; // 'ptt' | 'ptm' | 'mute' | 'cam' | null
 let draggingVad = false;
 let camPreviewRunning = false;
+let setupWizardStep = 0;
+let setupWizardSkipped = new Set();
+let setupWizardDismissedThisRun = false;
+let obsDisconnectSince = 0;
+let obsDisconnectNotified = false;
+let obsWasConnected = false;
 const activeFocus = new Set();
 
 function switchTab(tab){
@@ -1211,6 +1250,67 @@ function dismissChecklist(){
   checklistDismissed = true;
   localStorage.setItem('pl_chk_hide', '1');
   document.getElementById('setupChecklist').classList.remove('show');
+}
+
+function launchSetupWizard(){
+  setupWizardStep = 0;
+  setupWizardSkipped = new Set();
+  switchTab('setup');
+  document.getElementById('setupWizard').hidden = false;
+  renderSetupWizard();
+}
+
+function closeSetupWizard(completed){
+  document.getElementById('setupWizard').hidden = true;
+  setupWizardDismissedThisRun = true;
+  if(completed) localStorage.setItem('pl_setup_wizard_done', '1');
+}
+
+function stepSetupWizard(delta){
+  if(setupWizardStep === 4 && delta > 0){ closeSetupWizard(true); return; }
+  setupWizardStep = Math.max(0, Math.min(4, setupWizardStep + delta));
+  renderSetupWizard();
+}
+
+function skipSetupWizardStep(){
+  setupWizardSkipped.add(setupWizardStep);
+  if(setupWizardStep < 4) setupWizardStep++;
+  renderSetupWizard();
+}
+
+function renderSetupWizard(){
+  const th = curLang !== 'en';
+  const s = S || {};
+  const c = s.config || {};
+  const micReady = !!(s.mics && s.mics.length && (!c.mic_device_id || s.mics.some(m => m.id === c.mic_device_id)));
+  const steps = th ? [
+    ['เชื่อมต่อเครื่อง OBS','PulseLink ค้นหาเครื่อง OBS บนเครือข่ายเดียวกัน ตรวจพบเครื่องที่จับคู่แล้วหรือไม่', !!(s.companion && s.companion.discovered_obs && s.companion.discovered_obs.length), 'เปิด OBS และปลั๊กอิน PulseLink บนเครื่องสตรีม แล้วตรวจว่าเชื่อม LAN/Wi-Fi เดียวกัน'],
+    ['ทดสอบเส้นทางเสียง','เริ่มส่งเข้า OBS แล้วเปิดเสียงจากแอปที่ต้องการทดสอบ', !!(s.streaming && ((s.game_packets||0)+(s.chat_packets||0)+(s.music_packets||0)>0)), 'กดเริ่มส่งและเปิดเสียงจากเกมหรือแอป หากยังไม่มีแพ็กเก็ต ให้ตรวจการจัดกลุ่มแอปใน Mixer & Apps'],
+    ['ตรวจไมโครโฟน','เลือกไมค์ที่ต้องการใช้และทดลองฟังเสียง', micReady, 'เลือกอุปกรณ์ไมค์ในแท็บ Mic และกดทดลองฟัง (ข้ามได้หากไม่ใช้ไมค์นี้)'],
+    ['ตรวจกล้อง','ตรวจพบกล้องและตั้งค่าได้ก่อนเปิดส่ง', !!(s.cameras && s.cameras.length), 'เลือกกล้องในแท็บ Camera และเปิดใช้งานเมื่อพร้อม (ข้ามได้หากไม่ใช้กล้อง)'],
+    ['ตรวจครบแล้ว','ตรวจรายการที่ต้องใช้และกลับไปเริ่มสตรีมได้', true, 'หาก OBS ยังไม่รับเสียง ให้เปิด OBS → Tools → PulseLink Settings แล้วกด Test Connection']
+  ] : [
+    ['Connect to the OBS PC','PulseLink discovers OBS on the same network. Check whether a paired OBS PC is visible.', !!(s.companion && s.companion.discovered_obs && s.companion.discovered_obs.length), 'Run OBS and the PulseLink plugin on the streaming PC, then check both PCs use the same LAN or Wi-Fi.'],
+    ['Test the audio path','Start streaming to OBS and play audio from an app you want to test.', !!(s.streaming && ((s.game_packets||0)+(s.chat_packets||0)+(s.music_packets||0)>0)), 'Start streaming and play audio from a game or app. If packets stay at zero, check its route in Mixer & Apps.'],
+    ['Check the microphone','Select the microphone you plan to use and test monitoring.', micReady, 'Choose a device in the Mic tab and start Mic Test. Skip this step if you will not use the Gaming PC mic.'],
+    ['Check the camera','Confirm a camera is detected before enabling its stream.', !!(s.cameras && s.cameras.length), 'Choose a camera in the Camera tab and enable it when ready. Skip this step if you will not use a camera.'],
+    ['Setup check complete','Review the items you need, then return to start streaming.', true, 'If OBS still receives no audio, open OBS → Tools → PulseLink Settings and run Test Connection.']
+  ];
+  const [title, copy, passed, advice] = steps[setupWizardStep];
+  document.querySelector('#setupWizard .wizard-head button').setAttribute('aria-label', th ? 'ปิดตัวช่วยตั้งค่า' : 'Close setup assistant');
+  document.getElementById('wizardStepLabel').textContent = (th ? 'ขั้นตอน ' : 'Step ') + (setupWizardStep + 1) + ' / 5';
+  document.getElementById('wizardTitle').textContent = title;
+  document.getElementById('wizardCopy').textContent = copy;
+  const result = document.getElementById('wizardResult');
+  const skipped = setupWizardSkipped.has(setupWizardStep);
+  result.className = 'wizard-result ' + (passed ? 'ok' : 'warn');
+  result.textContent = (skipped ? (th ? 'ข้ามแล้ว · ' : 'Skipped · ') : (passed ? (th ? 'ตรวจพบ · ' : 'Detected · ') : (th ? 'ต้องตรวจ · ' : 'Check needed · '))) + advice;
+  document.getElementById('wizardBack').textContent = th ? 'ย้อนกลับ' : 'Back';
+  document.getElementById('wizardBack').disabled = setupWizardStep === 0;
+  const skip = document.getElementById('wizardSkip');
+  skip.hidden = setupWizardStep === 0 || setupWizardStep === 4;
+  skip.textContent = th ? 'ข้ามขั้นตอนนี้' : 'Skip this step';
+  document.getElementById('wizardNext').textContent = setupWizardStep === 4 ? (th ? 'เสร็จสิ้น' : 'Finish') : (th ? 'ถัดไป' : 'Next');
 }
 
 function syncCamPreview(){
@@ -1787,6 +1887,23 @@ function renderState(s){
   if(s.last_error){ eb.textContent = s.last_error; eb.classList.add('show'); }
   else { eb.classList.remove('show'); }
 
+  const obsConnected = typeof s.obs_peer === 'string' && s.obs_peer.startsWith('OBS Connected');
+  if(obsConnected){
+    obsWasConnected = true;
+    obsDisconnectSince = 0;
+    obsDisconnectNotified = false;
+  } else if(s.streaming && obsWasConnected){
+    if(!obsDisconnectSince) obsDisconnectSince = Date.now();
+    if(!obsDisconnectNotified && Date.now() - obsDisconnectSince >= 5000){
+      showSaveNotice(false, t('alert_obs_disconnected'));
+      obsDisconnectNotified = true;
+    }
+  } else if(!s.streaming){
+    obsDisconnectSince = 0;
+    obsDisconnectNotified = false;
+    obsWasConnected = false;
+  }
+
   // Profiles & Rules
   renderProfilesAndRules(s);
 
@@ -2038,6 +2155,9 @@ async function poll(){
     S = s;
     await loadLang(s.config.lang || 'th');
     renderState(s);
+    if(localStorage.getItem('pl_setup_wizard_done') !== '1' && !setupWizardDismissedThisRun && document.getElementById('setupWizard').hidden){
+      launchSetupWizard();
+    }
   } catch(e){}
 }
 function schedulePoll(){

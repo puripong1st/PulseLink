@@ -1867,7 +1867,7 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    b"PulseLink OBS Plugin v2.1.2\0".as_ptr() as *const c_char
+    b"PulseLink OBS Plugin v2.1.3\0".as_ptr() as *const c_char
 }
 
 #[no_mangle]
@@ -2021,10 +2021,10 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     (api.blog)(
         LOG_INFO,
         if tools_ok {
-            b"[PulseLink] v2.1.2 Native Rust OBS 4-Bus Audio + Return Filter + Camera + Native Settings loaded\0"
+            b"[PulseLink] v2.1.3 Native Rust OBS 4-Bus Audio + Return Filter + Camera + Native Settings loaded\0"
                 .as_ptr() as *const c_char
         } else {
-            b"[PulseLink] v2.1.2 Native Rust OBS 4-Bus Audio + Return Filter + Camera loaded\0"
+            b"[PulseLink] v2.1.3 Native Rust OBS 4-Bus Audio + Return Filter + Camera loaded\0"
                 .as_ptr() as *const c_char
         },
     );

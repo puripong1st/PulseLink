@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 <h3>
-  <a href="https://github.com/puripong1st/PulseLink/releases/latest">Download Latest Release (v2.1.2)</a>
+  <a href="https://github.com/puripong1st/PulseLink/releases/latest">Download Latest Release (v2.1.3)</a>
   &nbsp;•&nbsp;
   <a href="#-why-pulselink-vs-sonobus-shadowbridge--voicemeeter-vban">Why PulseLink?</a>
   &nbsp;•&nbsp;
@@ -51,7 +51,7 @@ Most Dual-PC streamers without a capture card end up stacking **2–4 separate t
 
 **ทำไมต้องใช้ PulseLink แทน SonoBus / ShadowBridge / VoiceMeeter + VBAN?** เพราะ PulseLink ตัดความยุ่งยากทั้งหมดออก — **ไม่ต้องลง VoiceMeeter, ไม่ต้องลงสายเสียงเสมือน (Virtual Cable), ไม่ต้องมานั่งจูน Routing ทีละช่อง** แค่รันตัวติดตั้งเดียวแล้วเปิด OBS ก็ใช้งานได้ทันที ประหยัดพื้นที่ดิสก์และไม่กินสเปคทั้ง 2 เครื่อง:
 
-| Capability / ความสามารถ | **PulseLink (v2.1.2)** | **SonoBus** | **DistroAV (NDI 6)** | **VoiceMeeter + VBAN / Virtual Cables** |
+| Capability / ความสามารถ | **PulseLink (v2.1.3)** | **SonoBus** | **DistroAV (NDI 6)** | **VoiceMeeter + VBAN / Virtual Cables** |
 |---|---|---|---|---|
 | **Requires VoiceMeeter / Virtual Audio Cables?** | **No (Zero virtual drivers)** | Usually required for per-app routing | Required for per-app split (unless full OBS on Gaming PC) | **Yes (Core dependency)** |
 | **Per-App Audio Separation (`Game` / `Chat` / `Music VOD` / `Private`)** | **Built-in (Native WASAPI Loopback)** | No (captures device/mix only) | No in NDI Screen Capture HX (1 mixed bus only) | Requires virtual cables + Windows routing |
@@ -108,11 +108,11 @@ Looking for the **ultimate zero-capture-card Dual-PC streaming stack**? Pair **P
 
 ---
 
-## ⚡ Performance Benchmarks (v1.0 → v2.0.2 → v2.1.2 Native Ultra-Eco)
+## ⚡ Performance Benchmarks (v1.0 → v2.0.2 → v2.1.3 Native Ultra-Eco)
 
 Measured live on Windows 11 x64 (`i5-12500H`, `8 GB RAM`, `Wi-Fi 6`) while running **48 kHz 4-Bus PCM + Asymmetric Auto-Wi-Fi FEC + Audio Return** in Sleep-to-Tray mode:
 
-| Metric / ตัวชี้วัด | v1.0 (Pre-Opt) | v2.0.2 (3-Bus Eco) | **v2.1.2 (4-Bus + Audio Return + Native OBS UI)** | Improvement / ผลลัพธ์ |
+| Metric / ตัวชี้วัด | v1.0 (Pre-Opt) | v2.0.2 (3-Bus Eco) | **v2.1.3 (4-Bus + Audio Return + Native OBS UI)** | Improvement / ผลลัพธ์ |
 |---|---|---|---|---|
 | **Tray CPU — OBS Standby (Even w/ Custom App Routes)** | `1.66%` total | `0.000%` (apps gated partially) | **`0.0000%` total** (`0` COM scans in Standby) | **True `0.0000%` CPU off-stream** |
 | **Tray CPU — OBS Connected (Active 4-Bus Audio)** | `1.66%` total | `0.129%` total | **`0.130%` total** (`0` extra threads for Music Bus) | **12.8× lower CPU** + zero-glitch incremental WASAPI diff |
@@ -130,7 +130,7 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 | Asset | Size | Purpose / การใช้งาน |
 |---|---|---|
 | **`PulseLink-Setup.exe`** | ~2.7 MB | **Recommended Windows Installer** — choose **Gaming PC Mode**, **Streaming PC (OBS) Mode**, or **Both** + automatic Firewall setup (`Private + Public`) |
-| **`PulseLink-v2.1.2-Windows-x64.zip`** | ~1.5 MB | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
+| **`PulseLink-v2.1.3-Windows-x64.zip`** | ~1.5 MB | Portable bundle (`PulseLinkStudio.exe`, `pulselink-obs.dll`, `.bat` helpers, TH/EN guides) |
 | **`PulseLinkStudio.exe`** | ~2.4 MB | Standalone Gaming PC app (4-Bus Router, Audio Return, RNNoise, Webcam Bridge, TH/EN UI) |
 | **`pulselink-obs.dll`** | ~1.0 MB | Native OBS Studio 30–33+ 4-Bus Audio, Audio Return Filter, Camera & Native Dark Settings Dialog |
 | **`SHA256SUMS.txt`** | <1 KB | Cryptographic checksums verified automatically by both built-in self-updaters |
@@ -144,7 +144,7 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
 ## 🔌 Architecture
 
 ```text
-[Gaming PC — PulseLinkStudio.exe (Rust v2.1.2 • ~2.4 MB • Sleep-to-Tray: 0% GPU, ~25 MB RAM)]
+[Gaming PC — PulseLinkStudio.exe (Rust v2.1.3 • ~2.4 MB • Sleep-to-Tray: 0% GPU, ~25 MB RAM)]
   ├── 4-Bus Per-App WASAPI Router (Game :48200 / Chat :48201 / Music VOD :48204 / Private • Incremental Diff)
   ├── Pro Mic DSP + Pure-Rust RNNoise + 1-Click Presets + PTT/VAD + Local Cues (:48202)
   ├── Audio Return Player (OBS Alerts/TTS -> Gaming Headphones :48203 • On-Demand WASAPI • Self-PID Zero-Echo)
@@ -153,7 +153,7 @@ Get the latest builds from **[GitHub Releases](https://github.com/puripong1st/Pu
                                          ▲  ▼
     48 kHz PCM + DTX + Asymmetric XOR-2 FEC (UDP 48200-48204) & PLKC MJPEG Stream (TCP :48280)
                                          ▲  ▼
-[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin v2.1.2 • ~1.0 MB)]
+[Streaming PC — OBS Studio 30–33+ + pulselink-obs.dll (Native Rust Plugin v2.1.3 • ~1.0 MB)]
   ├── Moonlight Source (by @Paragon-Tweaks — Video Only, D3D11VA Zero-Copy HEVC/AV1)
   ├── PulseLink Audio Receiver — Game (:48200) / Chat (:48201) / Music VOD (:48204) / Mic (:48202)
   ├── PulseLink Audio Return Filter — OBS Alert Box / Browser Source -> Gaming PC Headset (:48203, 0 extra threads)
