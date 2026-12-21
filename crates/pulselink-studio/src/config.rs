@@ -334,15 +334,33 @@ impl Default for StudioConfig {
 
 impl StudioConfig {
     pub fn config_path() -> PathBuf {
+        // Keep writable user data out of the installation directory, which is
+        // commonly protected when PulseLink is installed under Program Files.
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local_app_data)
+                .join("PulseLink")
+                .join("PulseLink.json");
+        }
         std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("PulseLink.json")))
             .unwrap_or_else(|| PathBuf::from("PulseLink.json"))
     }
 
+    fn legacy_config_path() -> Option<PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("PulseLink.json")))
+    }
+
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
+        let text = std::fs::read_to_string(&path).ok().or_else(|| {
+            Self::legacy_config_path()
+                .filter(|legacy| legacy != &path)
+                .and_then(|legacy| std::fs::read_to_string(legacy).ok())
+        });
+        if let Some(text) = text {
             if let Ok(mut cfg) = serde_json::from_str::<StudioConfig>(&text) {
                 if cfg.profiles.is_empty() {
                     cfg.profiles = default_profiles();
@@ -389,6 +407,9 @@ impl StudioConfig {
     pub fn save(&self) {
         let path = Self::config_path();
         if let Ok(json) = serde_json::to_string_pretty(self) {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             let _ = std::fs::write(path, json);
         }
     }
