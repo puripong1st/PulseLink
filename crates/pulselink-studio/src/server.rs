@@ -409,7 +409,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
     let mut rx_buf = Vec::with_capacity(4096);
 
     loop {
-        let Some((method, raw_path, body, keep_alive)) = read_http_request(&mut stream, &mut rx_buf)
+        let Some((method, raw_path, body, keep_alive)) =
+            read_http_request(&mut stream, &mut rx_buf)
         else {
             return;
         };
@@ -426,11 +427,39 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             ("GET", "/") | ("GET", "/index.html") => {
                 state.mark_ui_active();
-                send(&mut stream, "200 OK", "text/html; charset=utf-8", UI_HTML, false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    UI_HTML,
+                    false,
+                    keep_alive,
+                )
             }
-            ("GET", "/i18n/th.json") => send(&mut stream, "200 OK", "application/json", I18N_TH, false, keep_alive),
-            ("GET", "/i18n/en.json") => send(&mut stream, "200 OK", "application/json", I18N_EN, false, keep_alive),
-            ("GET", "/fonts/sarabun.css") => send(&mut stream, "200 OK", "text/css", FONT_CSS, true, keep_alive),
+            ("GET", "/i18n/th.json") => send(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                I18N_TH,
+                false,
+                keep_alive,
+            ),
+            ("GET", "/i18n/en.json") => send(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                I18N_EN,
+                false,
+                keep_alive,
+            ),
+            ("GET", "/fonts/sarabun.css") => send(
+                &mut stream,
+                "200 OK",
+                "text/css",
+                FONT_CSS,
+                true,
+                keep_alive,
+            ),
             ("GET", p) if p.starts_with("/fonts/") => {
                 let bytes: Option<&[u8]> = match p {
                     "/fonts/sarabun-400-thai.woff2" => Some(F_400_TH),
@@ -450,7 +479,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 if let Some(b) = bytes {
                     send(&mut stream, "200 OK", "font/woff2", b, true, keep_alive)
                 } else {
-                    send(&mut stream, "404 Not Found", "text/plain", b"Not Found", false, keep_alive)
+                    send(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"Not Found",
+                        false,
+                        keep_alive,
+                    )
                 }
             }
             ("GET", "/api/icon") => {
@@ -464,7 +500,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 if let Some(bytes) = png {
                     send(&mut stream, "200 OK", "image/png", &bytes, true, keep_alive)
                 } else {
-                    send(&mut stream, "404 Not Found", "text/plain", b"No Icon", false, keep_alive)
+                    send(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"No Icon",
+                        false,
+                        keep_alive,
+                    )
                 }
             }
             ("GET", "/api/state") => {
@@ -511,7 +554,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     camera_status: state.camera_status.lock().unwrap().clone(),
                 };
                 let json = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
-                send(&mut stream, "200 OK", "application/json", &json, false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    &json,
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/stream") => {
                 if let Ok(r) = serde_json::from_str::<StreamReq>(&body) {
@@ -519,76 +569,174 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     state.config_dirty.store(true, Ordering::Relaxed);
                     state.bump_config_version();
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/mic_test") => {
                 if let Ok(r) = serde_json::from_str::<MicTestReq>(&body) {
                     state.mic_test_enabled.store(r.enabled, Ordering::Relaxed);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/voice_preset") => {
+                let mut save_result = Err("Invalid voice preset request".to_string());
                 if let Ok(r) = serde_json::from_str::<VoicePresetReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
                     cfg.mic_dsp.apply_voice_preset(&r.preset);
-                    cfg.save_into_active_profile();
+                    save_result = cfg.save_into_active_profile();
                     state.sync_hot_atomics_from_cfg(&cfg);
                     state.config_dirty.store(true, Ordering::Relaxed);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/cue_test") => {
                 state.trigger_cue(CueKind::MicUnmuted);
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/camera/open_settings") => {
                 camera::open_windows_camera_settings();
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/config") => {
+                let mut save_result = Err("Invalid config request".to_string());
                 if let Ok(p) = serde_json::from_str::<ConfigPatch>(&body) {
                     let mut cue_to_play: Option<CueKind> = None;
                     let mut wake_cam = false;
                     {
                         let mut cfg = state.config.lock().unwrap();
-                        if let Some(v) = p.lang { cfg.lang = v; }
-                        if let Some(v) = p.volume_unit { cfg.volume_unit = v; }
-                        if let Some(v) = p.advanced_mode { cfg.advanced_mode = v; }
-                        if let Some(v) = p.target_ip { cfg.target_ip = v; }
-                        if let Some(v) = p.game_port { cfg.game_port = v; }
-                        if let Some(v) = p.chat_port { cfg.chat_port = v; }
-                        if let Some(v) = p.music_port { cfg.music_port = v; }
-                        if let Some(v) = p.mic_port { cfg.mic_port = v; }
-                        if let Some(v) = p.return_port { cfg.return_port = v; }
-                        if let Some(v) = p.fec_enabled { cfg.fec_enabled = v; }
-                        if let Some(v) = p.network_mode { cfg.network_mode = v; }
-                        if let Some(v) = p.frame_ms { cfg.frame_ms = v; }
-                        if let Some(v) = p.obs_auto_standby { cfg.obs_auto_standby = v; }
-                        if let Some(v) = p.dtx_silence_skip { cfg.dtx_silence_skip = v; }
-                        if let Some(v) = p.auto_start { cfg.auto_start = v; }
-                        if let Some(v) = p.game_muted { cfg.game_muted = v; }
-                        if let Some(v) = p.chat_muted { cfg.chat_muted = v; }
-                        if let Some(v) = p.music_muted { cfg.music_muted = v; }
-                        if let Some(v) = p.return_enabled { cfg.return_enabled = v; }
-                        if let Some(v) = p.return_muted { cfg.return_muted = v; }
+                        if let Some(v) = p.lang {
+                            cfg.lang = v;
+                        }
+                        if let Some(v) = p.volume_unit {
+                            cfg.volume_unit = v;
+                        }
+                        if let Some(v) = p.advanced_mode {
+                            cfg.advanced_mode = v;
+                        }
+                        if let Some(v) = p.target_ip {
+                            cfg.target_ip = v;
+                        }
+                        if let Some(v) = p.game_port {
+                            cfg.game_port = v;
+                        }
+                        if let Some(v) = p.chat_port {
+                            cfg.chat_port = v;
+                        }
+                        if let Some(v) = p.music_port {
+                            cfg.music_port = v;
+                        }
+                        if let Some(v) = p.mic_port {
+                            cfg.mic_port = v;
+                        }
+                        if let Some(v) = p.return_port {
+                            cfg.return_port = v;
+                        }
+                        if let Some(v) = p.fec_enabled {
+                            cfg.fec_enabled = v;
+                        }
+                        if let Some(v) = p.network_mode {
+                            cfg.network_mode = v;
+                        }
+                        if let Some(v) = p.frame_ms {
+                            cfg.frame_ms = v;
+                        }
+                        if let Some(v) = p.obs_auto_standby {
+                            cfg.obs_auto_standby = v;
+                        }
+                        if let Some(v) = p.dtx_silence_skip {
+                            cfg.dtx_silence_skip = v;
+                        }
+                        if let Some(v) = p.auto_start {
+                            cfg.auto_start = v;
+                        }
+                        if let Some(v) = p.game_muted {
+                            cfg.game_muted = v;
+                        }
+                        if let Some(v) = p.chat_muted {
+                            cfg.chat_muted = v;
+                        }
+                        if let Some(v) = p.music_muted {
+                            cfg.music_muted = v;
+                        }
+                        if let Some(v) = p.return_enabled {
+                            cfg.return_enabled = v;
+                        }
+                        if let Some(v) = p.return_muted {
+                            cfg.return_muted = v;
+                        }
                         if let Some(v) = p.mic_muted {
                             if v != cfg.mic_muted {
-                                cue_to_play = Some(if v { CueKind::MicMuted } else { CueKind::MicUnmuted });
+                                cue_to_play = Some(if v {
+                                    CueKind::MicMuted
+                                } else {
+                                    CueKind::MicUnmuted
+                                });
                             }
                             cfg.mic_muted = v;
                         }
-                        if let Some(v) = p.game_volume_pct { cfg.game_volume_pct = v.clamp(0.0, 200.0); }
-                        if let Some(v) = p.chat_volume_pct { cfg.chat_volume_pct = v.clamp(0.0, 200.0); }
-                        if let Some(v) = p.music_volume_pct { cfg.music_volume_pct = v.clamp(0.0, 200.0); }
-                        if let Some(v) = p.mic_volume_pct { cfg.mic_volume_pct = v.clamp(0.0, 200.0); }
-                        if let Some(v) = p.return_volume_pct { cfg.return_volume_pct = v.clamp(0.0, 200.0); }
-                        if let Some(v) = p.mic_device_id { cfg.mic_device_id = v; }
-                        if let Some(v) = p.mic_mute_hotkey_vk { cfg.mic_mute_hotkey_vk = v; }
-                        if let Some(v) = p.mic_mute_hotkey_label { cfg.mic_mute_hotkey_label = v; }
-                        if let Some(v) = p.mic_dsp { cfg.mic_dsp = v; }
-                        if let Some(v) = p.ducking { cfg.ducking = v; }
-                        if let Some(v) = p.default_profile_id { cfg.default_profile_id = v; }
-                        if let Some(v) = p.cues { cfg.cues = v; }
+                        if let Some(v) = p.game_volume_pct {
+                            cfg.game_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.chat_volume_pct {
+                            cfg.chat_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.music_volume_pct {
+                            cfg.music_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.mic_volume_pct {
+                            cfg.mic_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.return_volume_pct {
+                            cfg.return_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.mic_device_id {
+                            cfg.mic_device_id = v;
+                        }
+                        if let Some(v) = p.mic_mute_hotkey_vk {
+                            cfg.mic_mute_hotkey_vk = v;
+                        }
+                        if let Some(v) = p.mic_mute_hotkey_label {
+                            cfg.mic_mute_hotkey_label = v;
+                        }
+                        if let Some(v) = p.mic_dsp {
+                            cfg.mic_dsp = v;
+                        }
+                        if let Some(v) = p.ducking {
+                            cfg.ducking = v;
+                        }
+                        if let Some(v) = p.default_profile_id {
+                            cfg.default_profile_id = v;
+                        }
+                        if let Some(v) = p.cues {
+                            cfg.cues = v;
+                        }
                         if let Some(v) = p.camera {
                             if v.privacy_muted != cfg.camera.privacy_muted {
                                 cue_to_play = Some(if v.privacy_muted {
@@ -600,7 +748,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                             cfg.camera = v;
                             wake_cam = true;
                         }
-                        cfg.save_into_active_profile();
+                        save_result = cfg.save_into_active_profile();
                         state.sync_hot_atomics_from_cfg(&cfg);
                     }
                     state.config_dirty.store(true, Ordering::Relaxed);
@@ -612,9 +760,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         state.trigger_cue(kind);
                     }
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/app_route") => {
+                let mut save_result = Err("Invalid app route request".to_string());
                 if let Ok(r) = serde_json::from_str::<RouteReq>(&body) {
                     let key = r.exe_name.trim().to_lowercase();
                     if !key.is_empty() {
@@ -624,90 +773,152 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         } else {
                             cfg.app_routes.insert(key, r.route);
                         }
-                        cfg.save_into_active_profile();
+                        save_result = cfg.save_into_active_profile();
                         state.bump_config_version();
                         state.config_dirty.store(true, Ordering::Relaxed);
                     }
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/app_vol") => {
+                let mut save_result = Err("Invalid app volume request".to_string());
                 if let Ok(r) = serde_json::from_str::<AppVolReq>(&body) {
                     let key = r.exe_name.trim().to_lowercase();
                     if !key.is_empty() {
                         let mut cfg = state.config.lock().unwrap();
-                        cfg.app_volumes_pct.insert(key, r.volume_pct.clamp(0.0, 200.0));
-                        cfg.save_into_active_profile();
+                        cfg.app_volumes_pct
+                            .insert(key, r.volume_pct.clamp(0.0, 200.0));
+                        save_result = cfg.save_into_active_profile();
                         state.bump_config_version();
                         state.config_dirty.store(true, Ordering::Relaxed);
                     }
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/profile") => {
+                let mut save_result = Err("Invalid profile request".to_string());
                 if let Ok(r) = serde_json::from_str::<ProfileReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.apply_profile(&r.id);
+                    save_result = cfg.apply_profile(&r.id).and_then(|applied| {
+                        if applied {
+                            Ok(())
+                        } else {
+                            Err("Profile not found".to_string())
+                        }
+                    });
                     state.sync_hot_atomics_from_cfg(&cfg);
                     state.config_dirty.store(true, Ordering::Relaxed);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/profile/create") => {
+                let mut save_result = Err("Invalid profile request".to_string());
                 if let Ok(r) = serde_json::from_str::<CreateProfileReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.create_profile(&r.name);
+                    save_result = cfg.create_profile(&r.name).map(|_| ());
                     state.sync_hot_atomics_from_cfg(&cfg);
                     state.config_dirty.store(true, Ordering::Relaxed);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/profile/rename") => {
+                let mut save_result = Err("Invalid profile request".to_string());
                 if let Ok(r) = serde_json::from_str::<RenameProfileReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.rename_profile(&r.id, &r.name);
+                    save_result = cfg.rename_profile(&r.id, &r.name).and_then(|renamed| {
+                        if renamed {
+                            Ok(())
+                        } else {
+                            Err("Profile not found or name is empty".to_string())
+                        }
+                    });
                     state.bump_config_version();
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/profile/delete") => {
+                let mut save_result = Err("Invalid profile request".to_string());
                 if let Ok(r) = serde_json::from_str::<ProfileReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.delete_profile(&r.id);
+                    save_result = cfg.delete_profile(&r.id).and_then(|deleted| {
+                        if deleted {
+                            Ok(())
+                        } else {
+                            Err("Profile could not be deleted".to_string())
+                        }
+                    });
                     state.sync_hot_atomics_from_cfg(&cfg);
                     state.config_dirty.store(true, Ordering::Relaxed);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/game_rule/add") => {
+                let mut save_result = Err("Invalid game rule request".to_string());
                 if let Ok(r) = serde_json::from_str::<GameRuleAddReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.upsert_game_rule(&r.exe_name, &r.profile_id);
+                    save_result =
+                        cfg.upsert_game_rule(&r.exe_name, &r.profile_id)
+                            .and_then(|saved| {
+                                if saved {
+                                    Ok(())
+                                } else {
+                                    Err("Game rule or profile is invalid".to_string())
+                                }
+                            });
                     state.sync_hot_atomics_from_cfg(&cfg);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/game_rule/remove") => {
+                let mut save_result = Err("Invalid game rule request".to_string());
                 if let Ok(r) = serde_json::from_str::<GameRuleRemoveReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
-                    cfg.remove_game_rule(&r.exe_name);
+                    save_result = cfg.remove_game_rule(&r.exe_name);
                     state.sync_hot_atomics_from_cfg(&cfg);
                 }
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/sunshine_restart") => {
                 companion::restart_sunshine_service();
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/check_update") => {
                 updater::check_for_updates_async(state.clone());
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
             ("POST", "/api/install_update") => {
                 updater::download_and_install_update_async(state.clone());
-                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
             }
-            _ => send(&mut stream, "404 Not Found", "text/plain", b"Not Found", false, keep_alive),
+            _ => send(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                b"Not Found",
+                false,
+                keep_alive,
+            ),
         };
 
         if !ok || !keep_alive {
@@ -724,7 +935,11 @@ fn send(
     cache: bool,
     keep_alive: bool,
 ) -> bool {
-    let cc = if cache { "public, max-age=86400" } else { "no-store" };
+    let cc = if cache {
+        "public, max-age=86400"
+    } else {
+        "no-store"
+    };
     let conn = if keep_alive {
         "keep-alive\r\nKeep-Alive: timeout=15"
     } else {
@@ -735,4 +950,29 @@ fn send(
         body.len()
     );
     stream.write_all(hdr.as_bytes()).is_ok() && stream.write_all(body).is_ok()
+}
+
+fn send_save_result(stream: &mut TcpStream, result: Result<(), String>, keep_alive: bool) -> bool {
+    match result {
+        Ok(()) => send(
+            stream,
+            "200 OK",
+            "application/json",
+            b"{\"ok\":true,\"saved\":true}",
+            false,
+            keep_alive,
+        ),
+        Err(error) => {
+            let body =
+                serde_json::json!({ "ok": false, "saved": false, "error": error }).to_string();
+            send(
+                stream,
+                "500 Internal Server Error",
+                "application/json",
+                body.as_bytes(),
+                false,
+                keep_alive,
+            )
+        }
+    }
 }

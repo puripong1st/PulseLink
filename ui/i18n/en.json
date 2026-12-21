@@ -2,6 +2,8 @@
   "subtitle": "Zero-Lag Dual-PC Audio & Camera Studio • 48 kHz PCM + MJPEG",
   "status_live": "STREAMING",
   "status_stopped": "STOPPED",
+  "settings_saved": "Settings saved",
+  "settings_save_failed": "Could not save settings",
   "btn_start": "Start Stream",
   "btn_stop": "Stop Stream",
   "btn_check_update": "Updates",

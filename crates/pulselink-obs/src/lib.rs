@@ -178,7 +178,7 @@ struct ObsApi {
     obs_data_get_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char,
     os_gettime_ns: unsafe extern "C" fn() -> u64,
     blog: unsafe extern "C" fn(i32, *const c_char, ...),
-    // Extended v2.1.1 optional C ABI helpers (graceful fallback if unavailable)
+    // Extended v2.1.2 optional C ABI helpers (graceful fallback if unavailable)
     obs_properties_add_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> *mut c_void>,
     obs_data_set_default_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char, bool)>,
     obs_data_get_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> bool>,
@@ -1867,7 +1867,7 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    b"PulseLink OBS Plugin v2.1.1\0".as_ptr() as *const c_char
+    b"PulseLink OBS Plugin v2.1.2\0".as_ptr() as *const c_char
 }
 
 #[no_mangle]
@@ -2021,10 +2021,10 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     (api.blog)(
         LOG_INFO,
         if tools_ok {
-            b"[PulseLink] v2.1.1 Native Rust OBS 4-Bus Audio + Return Filter + Camera + Native Settings loaded\0"
+            b"[PulseLink] v2.1.2 Native Rust OBS 4-Bus Audio + Return Filter + Camera + Native Settings loaded\0"
                 .as_ptr() as *const c_char
         } else {
-            b"[PulseLink] v2.1.1 Native Rust OBS 4-Bus Audio + Return Filter + Camera loaded\0"
+            b"[PulseLink] v2.1.2 Native Rust OBS 4-Bus Audio + Return Filter + Camera loaded\0"
                 .as_ptr() as *const c_char
         },
     );
@@ -2067,9 +2067,9 @@ mod tests {
             h,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        assert!(updater::parse_semver("v2.1.1") > updater::parse_semver("v2.0.2"));
-        assert!(updater::parse_semver("v2.1.1") > updater::parse_semver("v2.0.9"));
-        assert_eq!(updater::parse_semver("2.1.1"), (2, 1, 1));
+        assert!(updater::parse_semver("v2.1.2") > updater::parse_semver("v2.0.2"));
+        assert!(updater::parse_semver("v2.1.2") > updater::parse_semver("v2.0.9"));
+        assert_eq!(updater::parse_semver("2.1.2"), (2, 1, 2));
     }
 
     #[test]

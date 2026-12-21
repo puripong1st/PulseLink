@@ -125,19 +125,31 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let Ok(menu) = CreatePopupMenu() else { return };
     let add = |id: usize, txt: &str, checked: bool| {
         let wt = to_wide(txt);
-        let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let flags = if checked {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
         let _ = AppendMenuW(menu, flags, id, PCWSTR(wt.as_ptr()));
     };
 
     add(
         ID_OPEN_UI,
-        if th { "เปิดหน้าต่าง PulseLink Studio" } else { "Open PulseLink Studio" },
+        if th {
+            "เปิดหน้าต่าง PulseLink Studio"
+        } else {
+            "Open PulseLink Studio"
+        },
         false,
     );
     add(
         ID_TOGGLE_STREAM,
         if streaming {
-            if th { "หยุดส่งเสียงเข้า OBS" } else { "Stop Audio Stream" }
+            if th {
+                "หยุดส่งเสียงเข้า OBS"
+            } else {
+                "Stop Audio Stream"
+            }
         } else if th {
             "เริ่มส่งเสียงเข้า OBS"
         } else {
@@ -146,22 +158,58 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         streaming,
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    add(ID_MUTE_MIC, if th { "ปิดไมค์ (Mute Mic)" } else { "Mute Mic" }, mic_m);
+    add(
+        ID_MUTE_MIC,
+        if th {
+            "ปิดไมค์ (Mute Mic)"
+        } else {
+            "Mute Mic"
+        },
+        mic_m,
+    );
     add(
         ID_MUTE_CAM,
-        if th { "ปิดกล้องด่วน (Privacy Mute)" } else { "Camera Privacy Mute" },
+        if th {
+            "ปิดกล้องด่วน (Privacy Mute)"
+        } else {
+            "Camera Privacy Mute"
+        },
         cam_m,
     );
-    add(ID_MUTE_GAME, if th { "ปิดเสียง Game Bus" } else { "Mute Game Bus" }, game_m);
-    add(ID_MUTE_CHAT, if th { "ปิดเสียง Chat Bus" } else { "Mute Chat Bus" }, chat_m);
+    add(
+        ID_MUTE_GAME,
+        if th {
+            "ปิดเสียง Game Bus"
+        } else {
+            "Mute Game Bus"
+        },
+        game_m,
+    );
+    add(
+        ID_MUTE_CHAT,
+        if th {
+            "ปิดเสียง Chat Bus"
+        } else {
+            "Mute Chat Bus"
+        },
+        chat_m,
+    );
     add(
         ID_MUTE_MUSIC,
-        if th { "ปิดเสียง Music / VOD Bus" } else { "Mute Music / VOD Bus" },
+        if th {
+            "ปิดเสียง Music / VOD Bus"
+        } else {
+            "Mute Music / VOD Bus"
+        },
         music_m,
     );
     add(
         ID_MUTE_RETURN,
-        if th { "ปิดเสียงแจ้งเตือนจาก OBS (Return)" } else { "Mute OBS Alerts Return" },
+        if th {
+            "ปิดเสียงแจ้งเตือนจาก OBS (Return)"
+        } else {
+            "Mute OBS Alerts Return"
+        },
         ret_m,
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -176,15 +224,35 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     add(
         ID_CHECK_UPD,
-        if th { "ตรวจสอบอัปเดต…" } else { "Check for Updates…" },
+        if th {
+            "ตรวจสอบอัปเดต…"
+        } else {
+            "Check for Updates…"
+        },
         false,
     );
-    add(ID_QUIT, if th { "ออกจาก PulseLink" } else { "Quit PulseLink" }, false);
+    add(
+        ID_QUIT,
+        if th {
+            "ออกจาก PulseLink"
+        } else {
+            "Quit PulseLink"
+        },
+        false,
+    );
 
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     let _ = SetForegroundWindow(hwnd);
-    let _ = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, None);
+    let _ = TrackPopupMenu(
+        menu,
+        TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        None,
+    );
     let _ = DestroyMenu(menu);
 }
 
@@ -223,32 +291,42 @@ unsafe extern "system" fn tray_wnd_proc(
                     ID_MUTE_GAME => {
                         let mut c = st.config.lock().unwrap();
                         c.game_muted = !c.game_muted;
-                        c.save();
+                        if let Err(error) = c.save() {
+                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                        }
                         st.bump_config_version();
                     }
                     ID_MUTE_CHAT => {
                         let mut c = st.config.lock().unwrap();
                         c.chat_muted = !c.chat_muted;
-                        c.save();
+                        if let Err(error) = c.save() {
+                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                        }
                         st.bump_config_version();
                     }
                     ID_MUTE_MUSIC => {
                         let mut c = st.config.lock().unwrap();
                         c.music_muted = !c.music_muted;
-                        c.save();
+                        if let Err(error) = c.save() {
+                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                        }
                         st.bump_config_version();
                     }
                     ID_MUTE_RETURN => {
                         let mut c = st.config.lock().unwrap();
                         c.return_muted = !c.return_muted;
-                        c.save();
+                        if let Err(error) = c.save() {
+                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                        }
                         st.bump_config_version();
                     }
                     ID_MUTE_MIC => {
                         let muted = {
                             let mut c = st.config.lock().unwrap();
                             c.mic_muted = !c.mic_muted;
-                            c.save();
+                            if let Err(error) = c.save() {
+                                eprintln!("[PulseLink] Failed to save settings: {error}");
+                            }
                             st.bump_config_version();
                             c.mic_muted
                         };
@@ -262,7 +340,9 @@ unsafe extern "system" fn tray_wnd_proc(
                         let muted = {
                             let mut c = st.config.lock().unwrap();
                             c.camera.privacy_muted = !c.camera.privacy_muted;
-                            c.save();
+                            if let Err(error) = c.save() {
+                                eprintln!("[PulseLink] Failed to save settings: {error}");
+                            }
                             st.bump_config_version();
                             c.camera.privacy_muted
                         };
@@ -278,7 +358,9 @@ unsafe extern "system" fn tray_wnd_proc(
                         let idx = id - ID_PROF_BASE;
                         let mut c = st.config.lock().unwrap();
                         if let Some(pid) = c.profiles.get(idx).map(|p| p.id.clone()) {
-                            c.apply_profile(&pid);
+                            if let Err(error) = c.apply_profile(&pid) {
+                                eprintln!("[PulseLink] Failed to apply profile: {error}");
+                            }
                             st.sync_hot_atomics_from_cfg(&c);
                             st.config_dirty.store(true, Ordering::Relaxed);
                         }

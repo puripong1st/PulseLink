@@ -5,7 +5,7 @@ use pulselink_proto::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -404,19 +404,24 @@ impl StudioConfig {
         }
     }
 
-    pub fn save(&self) {
-        let path = Self::config_path();
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(path, json);
-        }
+    pub fn save(&self) -> Result<(), String> {
+        self.save_to(&Self::config_path())
     }
 
-    pub fn apply_profile(&mut self, id: &str) -> bool {
+    fn save_to(&self, path: &Path) -> Result<(), String> {
+        let json =
+            serde_json::to_vec_pretty(self).map_err(|e| format!("serialize settings: {e}"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create settings folder {}: {e}", parent.display()))?;
+        }
+        std::fs::write(path, json)
+            .map_err(|e| format!("write settings file {}: {e}", path.display()))
+    }
+
+    pub fn apply_profile(&mut self, id: &str) -> Result<bool, String> {
         let Some(p) = self.profiles.iter().find(|p| p.id == id).cloned() else {
-            return false;
+            return Ok(false);
         };
         self.active_profile = p.id;
         self.game_volume_pct = p.game_volume_pct;
@@ -427,12 +432,16 @@ impl StudioConfig {
         self.app_volumes_pct = p.app_volumes_pct;
         self.ducking = p.ducking;
         self.mic_dsp = p.mic_dsp;
-        self.save();
-        true
+        self.save()?;
+        Ok(true)
     }
 
-    pub fn save_into_active_profile(&mut self) {
-        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == self.active_profile) {
+    pub fn save_into_active_profile(&mut self) -> Result<(), String> {
+        if let Some(p) = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == self.active_profile)
+        {
             p.game_volume_pct = self.game_volume_pct;
             p.chat_volume_pct = self.chat_volume_pct;
             p.music_volume_pct = self.music_volume_pct;
@@ -442,13 +451,17 @@ impl StudioConfig {
             p.ducking = self.ducking.clone();
             p.mic_dsp = self.mic_dsp.clone();
         }
-        self.save();
+        self.save()
     }
 
     /// Create a new custom profile cloned from the current live settings.
-    pub fn create_profile(&mut self, name: &str) -> String {
+    pub fn create_profile(&mut self, name: &str) -> Result<String, String> {
         let trimmed = name.trim();
-        let label = if trimmed.is_empty() { "Custom Profile" } else { trimmed };
+        let label = if trimmed.is_empty() {
+            "Custom Profile"
+        } else {
+            trimmed
+        };
         let mut idx = 1u32;
         let id = loop {
             let candidate = format!("custom_{idx}");
@@ -472,54 +485,58 @@ impl StudioConfig {
         };
         self.profiles.push(prof);
         self.active_profile = id.clone();
-        self.save();
-        id
+        self.save()?;
+        Ok(id)
     }
 
-    pub fn rename_profile(&mut self, id: &str, name: &str) -> bool {
+    pub fn rename_profile(&mut self, id: &str, name: &str) -> Result<bool, String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return false;
+            return Ok(false);
         }
         if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
             p.name_th = trimmed.to_string();
             p.name_en = trimmed.to_string();
-            self.save();
-            return true;
+            self.save()?;
+            return Ok(true);
         }
-        false
+        Ok(false)
     }
 
-    pub fn delete_profile(&mut self, id: &str) -> bool {
+    pub fn delete_profile(&mut self, id: &str) -> Result<bool, String> {
         if self.profiles.len() <= 1 {
-            return false;
+            return Ok(false);
         }
         let before = self.profiles.len();
         self.profiles.retain(|p| p.id != id);
         if self.profiles.len() == before {
-            return false;
+            return Ok(false);
         }
         self.game_profile_rules.retain(|r| r.profile_id != id);
         if self.active_profile == id {
             let next_id = self.profiles[0].id.clone();
-            self.apply_profile(&next_id);
+            self.apply_profile(&next_id)?;
         }
         if self.default_profile_id == id {
             self.default_profile_id = self.profiles[0].id.clone();
         }
-        self.save();
-        true
+        self.save()?;
+        Ok(true)
     }
 
-    pub fn upsert_game_rule(&mut self, exe_name: &str, profile_id: &str) -> bool {
+    pub fn upsert_game_rule(&mut self, exe_name: &str, profile_id: &str) -> Result<bool, String> {
         let mut key = exe_name.trim().to_lowercase();
         if key.is_empty() || !self.profiles.iter().any(|p| p.id == profile_id) {
-            return false;
+            return Ok(false);
         }
         if !key.ends_with(".exe") {
             key.push_str(".exe");
         }
-        if let Some(existing) = self.game_profile_rules.iter_mut().find(|r| r.exe_name == key) {
+        if let Some(existing) = self
+            .game_profile_rules
+            .iter_mut()
+            .find(|r| r.exe_name == key)
+        {
             existing.profile_id = profile_id.to_string();
         } else {
             self.game_profile_rules.push(GameProfileRule {
@@ -527,14 +544,14 @@ impl StudioConfig {
                 profile_id: profile_id.to_string(),
             });
         }
-        self.save();
-        true
+        self.save()?;
+        Ok(true)
     }
 
-    pub fn remove_game_rule(&mut self, exe_name: &str) {
+    pub fn remove_game_rule(&mut self, exe_name: &str) -> Result<(), String> {
         let key = exe_name.trim().to_lowercase();
         self.game_profile_rules.retain(|r| r.exe_name != key);
-        self.save();
+        self.save()
     }
 }
 
@@ -834,10 +851,31 @@ mod tests {
         obj.remove("return_muted");
         obj.remove("music_volume_pct");
         obj.remove("return_volume_pct");
-        let parsed: StudioConfig = serde_json::from_value(v).expect("v2.0.2 config backward compat");
+        let parsed: StudioConfig =
+            serde_json::from_value(v).expect("v2.0.2 config backward compat");
         assert_eq!(parsed.music_port, DEFAULT_MUSIC_PORT);
         assert_eq!(parsed.return_port, DEFAULT_RETURN_PORT);
         assert!(parsed.return_enabled);
         assert!((parsed.return_volume_pct - 85.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_save_reports_success_and_write_errors() {
+        let cfg = StudioConfig::default();
+        let base = std::env::temp_dir().join(format!("pulselink-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_file(&base);
+        cfg.save_to(&base)
+            .expect("settings should save to a writable path");
+        let text = std::fs::read_to_string(&base).expect("saved settings should be readable");
+        let loaded: StudioConfig =
+            serde_json::from_str(&text).expect("saved settings should be valid JSON");
+        assert_eq!(loaded.active_profile, cfg.active_profile);
+
+        let blocked_path = base.join("settings.json");
+        let error = cfg
+            .save_to(&blocked_path)
+            .expect_err("a file cannot be used as a parent directory");
+        assert!(error.contains("create settings folder"));
+        let _ = std::fs::remove_file(base);
     }
 }

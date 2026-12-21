@@ -3,12 +3,14 @@ name: Build & Release PulseLink
 # Trigger manually via Actions -> Run workflow (avoids automatic red-X failures
 # if GitHub Actions minutes/billing are disabled on the account).
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.1.1)'
+        description: 'Release tag (e.g. v2.1.2)'
         required: false
-        default: 'v2.1.1'
+        default: 'v2.1.2'
 
 permissions:
   contents: write
@@ -32,8 +34,9 @@ jobs:
       - name: Prepare distribution files
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v2.1.1' }
+          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v2.1.2' }
           New-Item -ItemType Directory -Force -Path dist, bundle/docs | Out-Null
+          Get-ChildItem dist -File | Where-Object { $_.Name -match '^PulseLink-Setup(-v.*)?\.exe$|^PulseLink-v.*-Windows-x64\.zip$|^SHA256SUMS\.txt$' } | Remove-Item -Force
           Copy-Item target/release/PulseLinkStudio.exe dist/PulseLinkStudio.exe
           Copy-Item target/release/pulselink_obs.dll dist/pulselink-obs.dll
           Copy-Item dist/PulseLinkStudio.exe, dist/pulselink-obs.dll, Install-OBS-Plugin.bat, Allow-Firewall-OBS-PC.bat, Allow-Firewall-Gaming-PC.bat, README.md, LICENSE bundle/
@@ -56,8 +59,10 @@ jobs:
       - name: Generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          $files = Get-ChildItem dist | Where-Object { $_.Extension -in '.exe','.dll','.zip' } | Sort-Object Name
-          $lines = foreach ($f in $files) {
+          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v2.1.2' }
+          $names = @('PulseLink-Setup.exe', "PulseLink-$tag-Windows-x64.zip", 'PulseLinkStudio.exe', 'pulselink-obs.dll')
+          $lines = foreach ($name in $names) {
+            $f = Get-Item (Join-Path dist $name)
             $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($f.Name)"
           }
@@ -73,4 +78,4 @@ jobs:
             dist/PulseLinkStudio.exe
             dist/pulselink-obs.dll
             dist/SHA256SUMS.txt
-          generate_release_notes: true
+          make_latest: true

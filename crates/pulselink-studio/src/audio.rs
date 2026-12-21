@@ -345,7 +345,10 @@ pub fn enumerate_microphones() -> Vec<MicDeviceInfo> {
     out
 }
 
-fn activate_process_loopback(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient, String> {
+fn activate_process_loopback(
+    pid: u32,
+    mode: PROCESS_LOOPBACK_MODE,
+) -> Result<IAudioClient, String> {
     unsafe {
         let event =
             CreateEventW(None, false, false, None).map_err(|e| format!("CreateEvent: {e}"))?;
@@ -674,7 +677,14 @@ fn spawn_loopback_worker(
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 if client
-                    .Initialize(AUDCLNT_SHAREMODE_SHARED, f_auto, 200_000, 0, &wfex_48k, None)
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        f_auto,
+                        200_000,
+                        0,
+                        &wfex_48k,
+                        None,
+                    )
                     .is_ok()
                 {
                     true
@@ -699,7 +709,8 @@ fn spawn_loopback_worker(
 
             if !init_ok {
                 if let Ok(mut err) = state.last_error.lock() {
-                    *err = "WASAPI Loopback Initialize failed on active playback device".to_string();
+                    *err =
+                        "WASAPI Loopback Initialize failed on active playback device".to_string();
                 }
                 return;
             }
@@ -1150,7 +1161,9 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
             let muted = {
                 let mut c = state.config.lock().unwrap();
                 c.mic_muted = !c.mic_muted;
-                c.save();
+                if let Err(error) = c.save() {
+                    eprintln!("[PulseLink] Failed to save settings: {error}");
+                }
                 state.bump_config_version();
                 c.mic_muted
             };
@@ -1172,7 +1185,9 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
             let cam_muted = {
                 let mut c = state.config.lock().unwrap();
                 c.camera.privacy_muted = !c.camera.privacy_muted;
-                c.save();
+                if let Err(error) = c.save() {
+                    eprintln!("[PulseLink] Failed to save settings: {error}");
+                }
                 state.bump_config_version();
                 c.camera.privacy_muted
             };
@@ -1212,7 +1227,9 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
                     if active_auto_game.as_deref() != Some(rule.exe_name.as_str()) {
                         let mut c = state.config.lock().unwrap();
                         if c.active_profile != rule.profile_id {
-                            c.apply_profile(&rule.profile_id);
+                            if let Err(error) = c.apply_profile(&rule.profile_id) {
+                                eprintln!("[PulseLink] Failed to apply profile: {error}");
+                            }
                             state.sync_hot_atomics_from_cfg(&c);
                             switched_dirty = true;
                         }
@@ -1227,7 +1244,9 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
                         let mut c = state.config.lock().unwrap();
                         let fallback = c.default_profile_id.clone();
                         if c.active_profile != fallback {
-                            c.apply_profile(&fallback);
+                            if let Err(error) = c.apply_profile(&fallback) {
+                                eprintln!("[PulseLink] Failed to apply profile: {error}");
+                            }
                             state.sync_hot_atomics_from_cfg(&c);
                             switched_dirty = true;
                         }
@@ -1243,7 +1262,11 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
         }
 
         // Sleep 150ms when no hotkeys are bound (8x fewer wakeups!), 25ms when a hotkey is active
-        let sleep_ms = if mic_hk_vk == 0 && cam_hk_vk == 0 { 150 } else { 25 };
+        let sleep_ms = if mic_hk_vk == 0 && cam_hk_vk == 0 {
+            150
+        } else {
+            25
+        };
         thread::sleep(Duration::from_millis(sleep_ms));
     }
 }
@@ -1382,18 +1405,24 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         }
 
         let obs_connected = game_peer.is_some() || chat_peer.is_some() || music_peer.is_some();
-        state.obs_audio_active.store(obs_connected, Ordering::Relaxed);
+        state
+            .obs_audio_active
+            .store(obs_connected, Ordering::Relaxed);
 
         let any_peer = game_peer.or(chat_peer).or(music_peer);
         let peer_changed = match any_peer {
-            Some((addr, _)) => !last_peer_label.contains(&addr.ip().to_string()) || !last_peer_label.starts_with("OBS Connected"),
+            Some((addr, _)) => {
+                !last_peer_label.contains(&addr.ip().to_string())
+                    || !last_peer_label.starts_with("OBS Connected")
+            }
             None => {
                 if cached_eff_ip.is_empty() {
                     last_peer_label != "Searching LAN for OBS…"
                 } else if cached_auto_standby {
                     !last_peer_label.starts_with("Standby (Waiting OBS")
                 } else {
-                    !last_peer_label.ends_with(&cached_eff_ip) || !last_peer_label.starts_with("Auto -> ")
+                    !last_peer_label.ends_with(&cached_eff_ip)
+                        || !last_peer_label.starts_with("Auto -> ")
                 }
             }
         };
@@ -2286,13 +2315,14 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     }
                     let count = num_frames as usize;
                     if (buf_flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || ptr.is_null() {
-                        let out_n = if cap_fmt.sample_rate == SAMPLE_RATE || cap_fmt.sample_rate == 0 {
-                            count
-                        } else {
-                            ((count as f64) * (SAMPLE_RATE as f64 / cap_fmt.sample_rate as f64))
-                                .round()
-                                .max(1.0) as usize
-                        };
+                        let out_n =
+                            if cap_fmt.sample_rate == SAMPLE_RATE || cap_fmt.sample_rate == 0 {
+                                count
+                            } else {
+                                ((count as f64) * (SAMPLE_RATE as f64 / cap_fmt.sample_rate as f64))
+                                    .round()
+                                    .max(1.0) as usize
+                            };
                         for _ in 0..out_n {
                             fifo.push_back(0.0);
                         }
@@ -2351,7 +2381,9 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     SharedState::set_f32(&state.mic_input_db_bits, telem.input_db);
                     SharedState::set_f32(&state.mic_peak_bits, telem.output_peak);
                     SharedState::set_f32(&state.mic_comp_gr_bits, telem.comp_gr_db);
-                    state.mic_gate_open.store(telem.gate_open, Ordering::Relaxed);
+                    state
+                        .mic_gate_open
+                        .store(telem.gate_open, Ordering::Relaxed);
 
                     if let Some(ref mon) = monitor {
                         mon.write_mono_as_stereo(f_slice);

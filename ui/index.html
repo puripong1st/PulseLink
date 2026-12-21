@@ -426,6 +426,15 @@
   }
   .footer-bar a{color:var(--cyan);text-decoration:none}
   .footer-bar a:hover{text-decoration:underline}
+  .save-notice{
+    position:fixed;right:16px;bottom:16px;z-index:20;max-width:min(420px,calc(100vw - 32px));
+    padding:10px 14px;border:1px solid var(--border-strong);border-radius:9px;
+    background:var(--elev);box-shadow:0 10px 28px rgba(0,0,0,.35);color:var(--text);
+    font-size:13px;opacity:0;transform:translateY(6px);pointer-events:none;
+    transition:opacity .16s ease,transform .16s ease;
+  }
+  .save-notice.show{opacity:1;transform:translateY(0)}
+  .save-notice.error{border-color:rgba(239,68,68,.55);color:#FCA5A5}
 
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{transition-duration:.01ms !important;animation-duration:.01ms !important}
@@ -1172,6 +1181,7 @@
     <span><span id="updFoot">-</span> • <a href="https://github.com/puripong1st/PulseLink" target="_blank" rel="noopener" translate="no">github.com/puripong1st/PulseLink</a></span>
   </footer>
 </div>
+<div id="saveNotice" class="save-notice" role="status" aria-live="polite"></div>
 
 <script>
 let S = null;
@@ -1291,8 +1301,28 @@ function t(k, fb){ return T[k] || fb || k; }
 function escHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function escAttr(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 
+let saveNoticeTimer = null;
+function showSaveNotice(saved, error=''){
+  const notice = document.getElementById('saveNotice');
+  if(!notice) return;
+  clearTimeout(saveNoticeTimer);
+  notice.className = 'save-notice show' + (saved ? '' : ' error');
+  notice.textContent = saved ? t('settings_saved') : `${t('settings_save_failed')}${error ? `: ${error}` : ''}`;
+  saveNoticeTimer = setTimeout(() => { notice.className = 'save-notice' }, saved ? 1400 : 5000);
+}
 async function post(path, body){
-  await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const savesSettings = ['/api/config','/api/voice_preset','/api/app_route','/api/app_vol','/api/profile','/api/profile/create','/api/profile/rename','/api/profile/delete','/api/game_rule/add','/api/game_rule/remove'].includes(path);
+  try {
+    const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const result = await response.json().catch(() => ({}));
+    if(savesSettings && (!response.ok || result.ok === false)){
+      showSaveNotice(false, result.error || response.statusText);
+    } else if(savesSettings && result.saved){
+      showSaveNotice(true);
+    }
+  } catch(e) {
+    if(savesSettings) showSaveNotice(false, e && e.message ? e.message : 'Network error');
+  }
   await poll();
 }
 function patchConfig(obj){ return post('/api/config', obj); }

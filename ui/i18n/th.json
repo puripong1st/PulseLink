@@ -2,6 +2,8 @@
   "subtitle": "สตูดิโอเสียง & กล้อง Dual-PC ไร้ดีเลย์ • 48 kHz PCM + MJPEG",
   "status_live": "กำลังส่งสัญญาณ",
   "status_stopped": "หยุดอยู่",
+  "settings_saved": "บันทึกการตั้งค่าแล้ว",
+  "settings_save_failed": "บันทึกการตั้งค่าไม่สำเร็จ",
   "btn_start": "เริ่มส่งเข้า OBS",
   "btn_stop": "หยุดส่ง",
   "btn_check_update": "เช็กอัปเดต",
